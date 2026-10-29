@@ -146,6 +146,7 @@ import {
 } from '../utils/annotationRenderCache';
 import { capturePdfPageSnapshot } from '../utils/capturePdfPageSnapshot';
 import { createRemotePageSnapshotRecord, getRemotePageSnapshotScale } from '../utils/remotePageSnapshotGeometry';
+import { DEFAULT_PAGE_RENDERING_MODE } from '../utils/pageRenderingMode';
 
 // Bundle the exact worker paired with react-pdf/pdfjs-dist. This avoids API and
 // worker version drift and keeps production independent from a public CDN.
@@ -208,6 +209,7 @@ const PDFViewer = ({
   currentPage,
   scale,
   canvasPerformanceMode = 'smooth',
+  pageRenderingMode = DEFAULT_PAGE_RENDERING_MODE,
   onPageChange,
   onScaleChange,
   onTotalPagesChange,
@@ -269,21 +271,13 @@ const PDFViewer = ({
   pageCacheStatusContainerRef,
   onWeldAdjustmentStateChange
 }) => {
-  // Server-side page snapshots are used by both the 3004 mirror and the
-  // validated production deployment. Keep the test flag as an alias so
-  // the mirror remains backwards compatible, while production opts in via a
-  // separate build-time switch.
-  const serverPageCacheMode = (
-    process.env.REACT_APP_TEST_MIRROR === 'true' ||
-    process.env.REACT_APP_SERVER_PAGE_CACHE === 'true'
-  );
-  // 3004-only experiment: a completed server snapshot may paint before
-  // react-pdf finishes parsing the document, and cached pages do not need a
-  // second PDF.js Canvas render just to remain visible.
-  const imageFirstPdfMode = (
-    process.env.REACT_APP_TEST_MIRROR === 'true' ||
-    process.env.REACT_APP_IMAGE_FIRST_PDF === 'true'
-  );
+  // App remounts the viewer on a mode change so old decodes, workers and
+  // requests are released before the selected renderer takes over.
+  const liveCanvasMode = pageRenderingMode === 'canvas';
+  const serverPageCacheMode = !liveCanvasMode;
+  // Server images paint first; Canvas mode always renders the source PDF
+  // at the current zoom instead of replacing it with a fixed PNG snapshot.
+  const imageFirstPdfMode = serverPageCacheMode;
   const annotationDragPreviewRefs = useRef(new Map());
   const handleAnnotationDragPreview = useCallback((previewAnnotations) => {
     const pages = new Map();
@@ -752,6 +746,7 @@ const PDFViewer = ({
   }, [singlePageSnapshotLimitBytes]);
 
     const captureSinglePageSnapshot = useCallback((pageNumber) => {
+      if (liveCanvasMode) return 'skipped';
       const key = getSinglePageSnapshotKey(pageNumber);
       if (singlePageSnapshotCacheRef.current.has(key) || singlePageSnapshotPendingRef.current.has(key)) return 'ready';
       const canvas = containerRef.current?.querySelector(
@@ -783,7 +778,7 @@ const PDFViewer = ({
         console.warn('[PDF页面缓存] 截图失败:', error);
         return 'unavailable';
       }
-    }, [getSinglePageSnapshotKey, installSinglePageSnapshot, singlePageSnapshotMaxPixels]);
+    }, [getSinglePageSnapshotKey, installSinglePageSnapshot, liveCanvasMode, singlePageSnapshotMaxPixels]);
 
   const activeSinglePageSnapshot = useMemo(() => {
     // The version is intentionally part of this lookup so an asynchronously
@@ -1512,7 +1507,7 @@ const PDFViewer = ({
   });
 
   useEffect(() => {
-    if (snapshotLoadsSuspendedRef.current) return undefined;
+    if (liveCanvasMode || snapshotLoadsSuspendedRef.current) return undefined;
     const key = getSinglePageSnapshotKey(currentPage);
     if (singlePageSnapshotCacheRef.current.has(key)) return undefined;
     const diskIndex = singlePageSnapshotDiskIndexRef.current;
@@ -1553,6 +1548,7 @@ const PDFViewer = ({
     getSinglePageSnapshotKey,
     installSinglePageSnapshot,
     invalidateSinglePageSnapshotDiskEntry,
+    liveCanvasMode,
     singlePageSnapshotDiskIndexVersion,
     singlePageSnapshotScope,
     singlePageSnapshotVersion
@@ -2363,7 +2359,7 @@ const PDFViewer = ({
   }, [clearSinglePageSnapshots, pdfDocumentRef]);
 
   useEffect(() => {
-    if (serverPageCacheMode) return undefined;
+    if (serverPageCacheMode || liveCanvasMode) return undefined;
     const totalPages = Number(numPages || pdfDocumentRef?.numPages || 0);
     if (!pdfDocumentRef?.getPage || totalPages <= 0) {
       setBackgroundPageCacheProgress({ completed: 0, total: totalPages, running: false, failed: 0, skipped: 0 });
@@ -2818,6 +2814,7 @@ const PDFViewer = ({
     numPages,
     pdfDocumentRef,
     serverPageCacheMode,
+    liveCanvasMode,
     singlePageSnapshotScope,
     singlePageSnapshotMaxPixels,
     trimSinglePageSnapshotsToCurrent
@@ -11980,6 +11977,7 @@ const PDFViewer = ({
   return (
     <ViewerContainer 
       ref={containerRef}
+      data-page-rendering-mode={pageRenderingMode}
       $isDragging={isDragging}
       $annotationMode={annotationMode}
       $rulesPanelVisible={rulesPanelVisible}
@@ -12371,7 +12369,16 @@ const PDFViewer = ({
                     margin: 0
                   }}
                 >
-                  {imageFirstPdfMode && (
+                  {liveCanvasMode ? (
+                    <CachedPdfCanvasPage
+                      pageNumber={pageNumber}
+                      renderScale={scale * 2.0}
+                      devicePixelRatio={getForegroundCanvasDpr(pageNumber, scale * 2.0)}
+                      onLoadSuccess={onPageLoadSuccess}
+                      onRenderSuccess={handleSinglePageRenderSuccess}
+                      onRenderError={handleSinglePageRenderError}
+                    />
+                  ) : imageFirstPdfMode && (
                     remotePageCacheState.pages?.[pageNumber] ||
                     remotePageCacheState.previews?.[pageNumber]
                   ) ? (
@@ -12731,7 +12738,7 @@ const PDFViewer = ({
                       <FadeInPage>
                         <Page
                           pageNumber={pageNumber}
-                          renderMode={renderMode} // Use 'svg' or 'canvas'
+                          renderMode={liveCanvasMode ? 'canvas' : renderMode}
                           scale={scale * 2.0} // 调整PDF显示比例，将原150%尺寸设为100%基准
                           devicePixelRatio={getForegroundCanvasDpr(pageNumber, scale * 2.0)}
                           onLoadSuccess={onPageLoadSuccess}

@@ -89,6 +89,7 @@ import {
   CANVAS_PERFORMANCE_STORAGE_KEY,
   normalizeCanvasPerformanceMode
 } from './utils/canvasPerformanceProfiles';
+import { PAGE_RENDERING_STORAGE_KEY, normalizePageRenderingMode } from './utils/pageRenderingMode';
 // 内存监控
 import memoryMonitor from './utils/memoryMonitor';
 // 使用CDN加载的全局变量
@@ -376,6 +377,13 @@ function AppContent() {
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(0);
   const [scale, setScale] = useState(1.0);
+  const [pageRenderingMode, setPageRenderingMode] = useState(() => {
+    try {
+      return normalizePageRenderingMode(localStorage.getItem(PAGE_RENDERING_STORAGE_KEY));
+    } catch (error) {
+      return normalizePageRenderingMode(null);
+    }
+  });
   const [canvasPerformanceMode, setCanvasPerformanceMode] = useState(() => {
     try {
       return normalizeCanvasPerformanceMode(localStorage.getItem(CANVAS_PERFORMANCE_STORAGE_KEY));
@@ -5945,6 +5953,19 @@ function AppContent() {
     message.success('Canvas性能档位已更新');
   }, []);
 
+  const handlePageRenderingModeChange = useCallback((mode) => {
+    const normalizedMode = normalizePageRenderingMode(mode);
+    setPageRenderingMode(normalizedMode);
+    try {
+      localStorage.setItem(PAGE_RENDERING_STORAGE_KEY, normalizedMode);
+    } catch (error) {
+      console.warn('保存页面渲染方式失败:', error);
+    }
+    message.success(normalizedMode === 'canvas'
+      ? '已切换本地Canvas，可在旁边选择均衡或高清档位'
+      : '已切换服务端图片');
+  }, []);
+
   const handleSearch = (text, results) => {
     setSearchText(text);
     setSearchResults(results);
@@ -10297,6 +10318,8 @@ function AppContent() {
           onWebZoomChange={handleWebZoomChange}
           canvasPerformanceMode={canvasPerformanceMode}
           onCanvasPerformanceModeChange={handleCanvasPerformanceModeChange}
+          pageRenderingMode={pageRenderingMode}
+          onPageRenderingModeChange={handlePageRenderingModeChange}
           weldAdjustmentAvailable={weldAdjustmentToolbarState.available}
           weldAdjustmentMode={weldAdjustmentToolbarState.mode}
           onWeldAdjustmentAction={(key) => weldAdjustmentToolbarState.handleAction?.({ key })}
@@ -10323,12 +10346,13 @@ function AppContent() {
             ) : (
               // 已打开PDF时显示PDF查看器
               <PDFViewer
-                key={forceUpdateKey}  // 添加key确保重新渲染
+                key={`${forceUpdateKey}:${pageRenderingMode}`}
                 file={pdfFile}
                 pdfFilePath={pdfFilePath}
                 currentPage={currentPage}
                 scale={scale}
                 canvasPerformanceMode={canvasPerformanceMode}
+                pageRenderingMode={pageRenderingMode}
                 viewMode={viewMode}
                 onPageChange={handlePageChange}
                 onScaleChange={handleScaleChange}

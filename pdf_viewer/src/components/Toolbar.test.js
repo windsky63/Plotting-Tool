@@ -106,6 +106,26 @@ test('PDF zoom controls and Canvas performance selector share the toolbar contro
   cleanup();
 });
 
+test('rendering choice is next to Canvas performance in auxiliary tools and sends the selected mode', async () => {
+  const onPageRenderingModeChange = jest.fn();
+  const { container, cleanup } = renderToolbar({ pageRenderingMode: 'server', onPageRenderingModeChange });
+  expect(container.querySelector('[aria-label="页面渲染方式"]')).toBeNull();
+  act(() => findButtonByText(container, '辅助工具').click());
+  const input = container.querySelector('[aria-label="页面渲染方式"]');
+  const select = input.closest('.ant-select');
+  const performance = container.querySelector('[aria-label="Canvas性能档位"]').closest('.ant-select');
+  expect(select.parentElement).toBe(performance.parentElement);
+  expect(getComputedStyle(select).height).toBe('32px');
+  await act(async () => select.querySelector('.ant-select-selector')
+    .dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+  const option = [...document.querySelectorAll('.ant-select-item-option')]
+    .find(item => item.textContent.includes('本地Canvas'));
+  expect(option).toBeDefined();
+  act(() => option.click());
+  expect(onPageRenderingModeChange).toHaveBeenCalledWith('canvas', expect.anything());
+  cleanup();
+});
+
 test.each(['circle', 'split-circle', 'pipe-tag'])('%s annotation settings fit the toolbar control height', annotationBorderShape => {
   const { container, cleanup } = renderToolbar({ annotationMode: true, annotationBorderShape });
   const group = container.querySelector('[aria-label="标注样式设置"]');

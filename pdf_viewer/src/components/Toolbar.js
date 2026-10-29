@@ -367,6 +367,8 @@ const Toolbar = ({
   onWebZoomChange,
   canvasPerformanceMode = 'smooth',
   onCanvasPerformanceModeChange,
+  pageRenderingMode = 'server',
+  onPageRenderingModeChange,
   weldAdjustmentAvailable = false,
   weldAdjustmentMode = 'idle',
   onWeldAdjustmentAction
@@ -1548,7 +1550,20 @@ const Toolbar = ({
             <Divider type="vertical" />
 
             <ToolbarSection>
-              <Tooltip title="限制PDF Canvas像素与内存；默认流畅档将单页限制在150万像素以内">
+              <Tooltip title="服务端图片适合快速翻页；本地Canvas随缩放重新渲染，可配合旁边的均衡或高清档位查看细节">
+                <Select
+                  aria-label="页面渲染方式"
+                  value={pageRenderingMode}
+                  size="small"
+                  style={{ width: 180, height: TOOLBAR_CONTROL_HEIGHT }}
+                  onChange={onPageRenderingModeChange}
+                  options={[
+                    { value: 'server', label: '渲染：服务端图片' },
+                    { value: 'canvas', label: '渲染：本地Canvas' }
+                  ]}
+                />
+              </Tooltip>
+              <Tooltip title="限制本地Canvas像素与内存；流畅档上限150万像素，查看细节可选择均衡或高清。此档位也影响页面缓存内存预算">
                 <Select
                   aria-label="Canvas性能档位"
                   value={canvasPerformanceMode}

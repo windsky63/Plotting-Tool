@@ -22,6 +22,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--label', required=True)
     parser.add_argument('--verification', required=True, type=Path)
+    parser.add_argument('--notes-file', type=Path, help='Use release-specific UTF-8 update notes')
     args = parser.parse_args()
     if any(character in args.label for character in '/\\:'):
         raise ValueError('Label must not contain path separators')
@@ -111,6 +112,8 @@ def main():
 恢复备份的静态目录、配置和对应源码，再按原方式重启并 Ctrl+F5。
 保留数据库、runtime、本机/云端草稿和原 PDF；修复副本保留原文件作为文件回滚依据。
 '''
+    if args.notes_file:
+        notes = args.notes_file.read_text(encoding='utf-8-sig').replace('{sourceCommit}', revision)
     entries['更新说明.txt'] = notes.encode('utf-8-sig')
     manifest = {'label': args.label, 'sourceCommit': revision, 'staticRoot': 'build_prod',
                 'backendUpdateRequired': False, 'preserveServerConfig': True,
