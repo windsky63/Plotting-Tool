@@ -1,3 +1,4 @@
+import Tooltip from './ControlTooltip';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import styled from 'styled-components';
 import {
@@ -16,7 +17,6 @@ import {
   Tag,
   Collapse,
   Table,
-  Tooltip,
   Modal,
   Switch,
   Dropdown // 新增 Dropdown
@@ -254,7 +254,7 @@ const hasCompatibleDn = (material, requiredTokens) => {
 const PanelContainer = styled.div`
   position: fixed;
   right: 0;
-  top: var(--toolbar-height, 64px);
+  top: var(--workspace-top, 56px);
   bottom: 0;
   width: ${props => props.$width}px;
   background: white;
@@ -273,9 +273,9 @@ const PanelContainer = styled.div`
 const ResizeHandle = styled.div`
   position: fixed;
   right: ${props => props.$visible ? `${props.$width - 12}px` : '0px'};
-  top: var(--toolbar-height, 64px);
+  top: var(--workspace-top, 56px);
+  bottom: 0;
   width: 12px;
-  height: calc(100% - var(--toolbar-height, 64px));
   background: ${props => props.$visible ? '#f5f5f5' : '#d9d9d9'};
   border-right: 2px solid ${props => props.$visible ? '#d9d9d9' : '#bfbfbf'};
   cursor: col-resize;
@@ -1328,7 +1328,7 @@ const AnnotationRulesPanel = ({
     if (onClearAllAnnotations) {
       onClearAllAnnotations(options); // 传递选项参数
       if (options.keepBox) {
-        message.success(`已清除焊口号，保留 ${annotationCount} 个焊口框`);
+        message.success(`已清除编号、材料编号和备注，保留 ${annotationCount} 个框`);
       } else {
         message.success(`已成功删除 ${annotationCount} 个标注信息`);
       }
@@ -3550,7 +3550,7 @@ const AnnotationRulesPanel = ({
                       label: (
                         <Popconfirm
                           title="确定要删除当前页标注信息吗？"
-                          description="此操作将清空当前页面的所有标注数据，且不可撤销！"
+                          description="将删除当前页标注，可通过撤销恢复。"
                           onConfirm={() => handleClearAllAnnotations({ scope: 'current' })}
                           okText="确定删除"
                           cancelText="取消"
@@ -3567,7 +3567,7 @@ const AnnotationRulesPanel = ({
                       label: (
                         <Popconfirm
                           title="确定要删除所有标注信息吗？"
-                          description="此操作将清空所有页面的标注数据，且不可撤销！"
+                          description="将删除所有页标注，可通过撤销恢复。"
                           onConfirm={() => handleClearAllAnnotations({ scope: 'all' })}
                           okText="确定删除"
                           cancelText="取消"
@@ -3583,15 +3583,15 @@ const AnnotationRulesPanel = ({
                       key: 'clear-text-current-page',
                       label: (
                         <Popconfirm
-                          title="确定要清除当前页焊口号吗？"
-                          description="此操作仅清除当前页焊口号文本，保留焊口位置框。"
+                          title="清除当前页编号与备注？"
+                          description="清除焊口号、材料编号和备注，保留位置框。可撤销。"
                           onConfirm={() => handleClearAllAnnotations({ keepBox: true, scope: 'current' })}
                           okText="确定清除"
                           cancelText="取消"
                           okButtonProps={{ danger: true }}
                         >
                           <div style={{ color: '#fa8c16' }}>
-                            <ClearOutlined /> 仅清除当前页焊口号
+                            <ClearOutlined /> 清除当前页编号与备注
                           </div>
                         </Popconfirm>
                       ),
@@ -3600,15 +3600,15 @@ const AnnotationRulesPanel = ({
                       key: 'clear-text-all',
                       label: (
                         <Popconfirm
-                          title="确定要清除所有页焊口号吗？"
-                          description="此操作将清除所有页面的焊口号文本，保留焊口位置框。"
+                          title="清除所有页编号与备注？"
+                          description="清除焊口号、材料编号和备注，保留位置框。可撤销。"
                           onConfirm={() => handleClearAllAnnotations({ keepBox: true, scope: 'all' })}
                           okText="确定清除"
                           cancelText="取消"
                           okButtonProps={{ danger: true }}
                         >
                           <div style={{ color: '#fa8c16' }}>
-                            <ClearOutlined /> 仅清除所有页焊口号
+                            <ClearOutlined /> 清除所有页编号与备注
                           </div>
                         </Popconfirm>
                       ),

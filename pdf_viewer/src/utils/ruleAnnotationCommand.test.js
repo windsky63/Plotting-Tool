@@ -1,9 +1,10 @@
-import fs from 'fs';
-import path from 'path';
-import {parse} from '@babel/parser';
+import { readWorkspaceAppAst } from '../testUtils/workspaceAppSource';
+
+
+
 import generate from '@babel/generator';
 
-const ast = parse(fs.readFileSync(path.join(__dirname, '../App.js'), 'utf8'), {sourceType: 'module', plugins: ['jsx']});
+const ast = readWorkspaceAppAst();
 const app = ast.program.body.find(node => node.type === 'FunctionDeclaration' && node.id.name === 'AppContent');
 const handler = app.body.body.flatMap(node => node.declarations || [])
   .find(node => node.id.name === 'handleAnnotationAddWithRule').init;

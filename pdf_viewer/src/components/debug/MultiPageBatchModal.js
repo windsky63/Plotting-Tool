@@ -1,10 +1,11 @@
+import Tooltip from '../ControlTooltip';
 /**
  * 多页批量编号进度弹窗组件
  * 显示多页处理的实时进度
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { Modal, Progress, Steps, Button, InputNumber, Space, Alert, Table, message, Select, Tooltip } from 'antd';
+import { Modal, Progress, Steps, Button, InputNumber, Space, Alert, Table, message, Select} from 'antd';
 import { LoadingOutlined, CheckCircleOutlined, CloseCircleOutlined, ExclamationCircleOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import multiPageBatchService from '../../services/multiPageBatchService';
 import { SortStrategy, StrategyDescriptions, getRecommendedStrategy } from '../../utils/WeldSmartSorter';

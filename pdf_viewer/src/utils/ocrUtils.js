@@ -111,17 +111,22 @@ export class OCRUtils {
     if (geo.mode === 'canvas' && geo.element instanceof HTMLCanvasElement) {
         // 创建临时 Canvas 截取区域
         const tempCanvas = document.createElement('canvas');
-        tempCanvas.width = region.width;
-        tempCanvas.height = region.height;
-        const ctx = tempCanvas.getContext('2d');
+        try {
+          tempCanvas.width = region.width;
+          tempCanvas.height = region.height;
+          const ctx = tempCanvas.getContext('2d');
         
-        ctx.drawImage(
-            geo.element,
-            region.x, region.y, region.width, region.height,
-            0, 0, region.width, region.height
-        );
+          ctx.drawImage(
+              geo.element,
+              region.x, region.y, region.width, region.height,
+              0, 0, region.width, region.height
+          );
         
-        return tempCanvas.toDataURL('image/png').split(',')[1];
+          return tempCanvas.toDataURL('image/png').split(',')[1];
+        } finally {
+          tempCanvas.width = 0;
+          tempCanvas.height = 0;
+        }
     }
     
     // 模式 2: SVG 模式 (或任何非Canvas模式) - 使用 PDF.js 离屏渲染
@@ -152,20 +157,25 @@ export class OCRUtils {
     
     // 离屏渲染
     const canvas = document.createElement('canvas');
-    canvas.width = renderW;
-    canvas.height = renderH;
-    const ctx = canvas.getContext('2d');
+    try {
+      canvas.width = renderW;
+      canvas.height = renderH;
+      const ctx = canvas.getContext('2d');
     
-    // 构造变换矩阵：平移 (-renderX, -renderY)
-    const transform = [1, 0, 0, 1, -renderX, -renderY];
+      // 构造变换矩阵：平移 (-renderX, -renderY)
+      const transform = [1, 0, 0, 1, -renderX, -renderY];
     
-    await page.render({
-        canvasContext: ctx,
-        viewport: viewport,
-        transform: transform
-    }).promise;
+      await page.render({
+          canvasContext: ctx,
+          viewport: viewport,
+          transform: transform
+      }).promise;
     
-    return canvas.toDataURL('image/png').split(',')[1];
+      return canvas.toDataURL('image/png').split(',')[1];
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
   }
 
   /**

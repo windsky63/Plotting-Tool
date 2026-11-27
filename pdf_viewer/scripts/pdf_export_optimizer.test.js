@@ -10,7 +10,9 @@ test('HTTP optimization, validation failure, bounded admission and cancellation'
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${server.address().port}/api/pdf-export/optimize`;
   try {
-    assert.equal((await (await fetch(base + '/status')).json()).available, true);
+    const health = await (await fetch(base + '/status')).json();
+    assert.equal(health.available, true);
+    assert.equal('maxBytes' in health, false);
     const doc = await PDFDocument.create(); doc.addPage();
     await doc.attach(Buffer.from('{"annotations":[1]}'), 'annotations.json');
     doc.context.register(doc.context.stream(Buffer.alloc(100000, 65)));

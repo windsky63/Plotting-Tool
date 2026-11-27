@@ -2031,27 +2031,31 @@ class OCRService {
       const cropWidth = Math.max(1, Math.round(normalizedArea.width * viewport.width));
       const cropHeight = Math.max(1, Math.round(normalizedArea.height * viewport.height));
       const canvas = document.createElement('canvas');
-      canvas.width = cropWidth;
-      canvas.height = cropHeight;
-      const context = canvas.getContext('2d', { alpha: false });
-      context.fillStyle = '#fff';
-      context.fillRect(0, 0, cropWidth, cropHeight);
-      const renderTask = page.render({
-        canvasContext: context,
-        viewport,
-        transform: [1, 0, 0, 1, -cropX, -cropY]
-      });
-      await renderTask.promise;
+      let pngBlob;
+      try {
+        canvas.width = cropWidth;
+        canvas.height = cropHeight;
+        const context = canvas.getContext('2d', { alpha: false });
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, cropWidth, cropHeight);
+        const renderTask = page.render({
+          canvasContext: context,
+          viewport,
+          transform: [1, 0, 0, 1, -cropX, -cropY]
+        });
+        await renderTask.promise;
 
-      const pngBlob = await canvasToBlob(canvas);
+        pngBlob = await canvasToBlob(canvas);
+      } finally {
+        canvas.width = 0;
+        canvas.height = 0;
+      }
       const pngBytes = await pngBlob.arrayBuffer();
       const regionPdf = await PDFDocument.create();
       const image = await regionPdf.embedPng(pngBytes);
       const regionPage = regionPdf.addPage([cropWidth, cropHeight]);
       regionPage.drawImage(image, { x: 0, y: 0, width: cropWidth, height: cropHeight });
       const regionBytes = await regionPdf.save();
-      canvas.width = 0;
-      canvas.height = 0;
       return {
         page: pageNum,
         pipelinePdfBase64: await blobToBase64(new Blob([regionBytes], { type: 'application/pdf' })),

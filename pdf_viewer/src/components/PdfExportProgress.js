@@ -30,7 +30,8 @@ export default function PdfExportProgress() {
     >
       <Progress percent={progress?.percent || 0} status={progress?.error ? 'exception' : progress?.done ? 'success' : 'active'} />
       <p role="status">{progress?.status}</p>
-      <p style={{ color: '#888', fontSize: 12 }}>进度按实际处理阶段和有标注页数更新。PDF 封装期间可能暂时停留；请勿重复导出或刷新页面。</p>
+      {progress?.draftWarning && <p role="alert" style={{ color: '#ad6800' }}>{progress.draftWarning}</p>}
+      <p style={{ color: '#888', fontSize: 12 }}>正在生成 PDF，进度可能暂时停留，请勿刷新页面。</p>
     </Modal>
   );
 }

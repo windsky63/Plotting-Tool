@@ -1,5 +1,6 @@
+import Tooltip from '../ControlTooltip';
 import React from 'react';
-import { Button, Tooltip } from 'antd';
+import { Button} from 'antd';
 import { FireOutlined, FireFilled, WarningOutlined } from '@ant-design/icons';
 
 export const WeldDebugToggle = ({ visible, onToggle, hasOCRData = false, enableOCRFilter = true, embedded = false }) => {

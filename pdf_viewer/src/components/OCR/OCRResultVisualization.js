@@ -1,10 +1,11 @@
+import Tooltip from '../ControlTooltip';
 ﻿/**
  * OCR缁撴灉鍙鍖栫粍浠? * 鐢ㄤ簬鍦≒DF椤甸潰涓婃樉绀鸿瘑鍒粨鏋滅殑鐭╁舰妗? */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import styled from 'styled-components';
 import { PlusOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { Button, Tooltip } from 'antd';
+import { Button} from 'antd';
 import { useOCRContext } from '../../contexts/OCRContext';
 import {
   buildScaffoldMaterialLibrary,

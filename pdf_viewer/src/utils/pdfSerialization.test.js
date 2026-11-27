@@ -140,8 +140,9 @@ test('embedding each image immediately releases decoded pixels without changing 
   expect(sameBytes(pendingStream.getContents(), immediateStream.getContents())).toBe(true);
   const mask = image => doc.context.lookup(image.dict.get(PDFLib.PDFName.of('SMask'))).getContents();
   expect(sameBytes(mask(pendingStream), mask(immediateStream))).toBe(true);
-  const source = fs.readFileSync(path.join(__dirname, '../App.js'), 'utf8');
-  expect(source).toMatch(/await annotImage\.embed\(\);/);
+  const source = fs.readFileSync(path.join(__dirname, '../hooks/workspace/usePdfSaveExport.js'), 'utf8');
+  const exporterSource = fs.readFileSync(path.join(__dirname, '../services/pdf/createAnnotatedPdfExporter.js'), 'utf8');
+  expect(exporterSource).toMatch(/await annotImage\.embed\(\);/);
   expect(source).toContain("exportReporter('annotated'), 'blob'");
 });
 

@@ -16,14 +16,15 @@ describe('memory safeguards', () => {
     VectorExtractionUtils.vectorCache.clear();
   });
 
-  test('emergency cleanup overrides the batch-mode cache window immediately', () => {
+  test('emergency cleanup overrides the batch-mode cache window immediately', async () => {
     jest.useFakeTimers();
-    const cache = new PageDataCache(20);
+    const cache = new PageDataCache(20, { write: async () => {} });
     cache.enableBatchMode(1);
     for (let page = 1; page <= 50; page += 1) {
       cache.setPageData(page, { materials: [{ page }], detections: [{ page }] });
     }
 
+    await Promise.all([...cache.pendingWrites.values()]);
     const stats = cache.emergencyCleanup(25);
 
     expect(stats.cachedPages).toBe(5);

@@ -1,10 +1,11 @@
-import fs from 'fs';
-import path from 'path';
-import { parse } from '@babel/parser';
+import { readWorkspaceAppAst } from '../testUtils/workspaceAppSource';
+
+
+
 import generate from '@babel/generator';
 import { acknowledgeCheckpointPages } from './annotationCheckpoint';
 
-const ast = parse(fs.readFileSync(path.join(__dirname, '../App.js'), 'utf8'), {sourceType: 'module', plugins: ['jsx']});
+const ast = readWorkspaceAppAst();
 const app = ast.program.body.find(node => node.type === 'FunctionDeclaration' && node.id.name === 'AppContent');
 const checkpoint = app.body.body.find(node => node.type === 'ExpressionStatement' &&
   node.expression.callee?.name === 'useEffect' && generate(node).code.includes('const checkpointPages =')).expression.arguments[0];

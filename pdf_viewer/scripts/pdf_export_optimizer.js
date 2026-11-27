@@ -3,7 +3,6 @@ const os = require('os');
 const path = require('path');
 const {spawn} = require('child_process');
 const {pipeline} = require('stream/promises');
-const {Transform} = require('stream');
 
 function createPdfExportOptimizer() {
   const python = process.env.PDF_OPTIMIZE_PYTHON || process.env.PDF_PAGE_CACHE_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
@@ -35,12 +34,9 @@ function createPdfExportOptimizer() {
     const closed = () => {if (!res.writableFinished) abort();};
     res.on('close', closed);
     try {
-      let bytes = 0;
-      const limit = new Transform({transform(chunk, encoding, callback) {
-        bytes += chunk.length;
-        callback(bytes > 512 * 1024 * 1024 ? Error('PDF exceeds optimization limit') : null, chunk);
-      }});
-      await pipeline(req, limit, fs.createWriteStream(input));
+      // Stream uploads to disk without imposing an arbitrary PDF size cap.
+      await pipeline(req, fs.createWriteStream(input));
+      const bytes = fs.statSync(input).size;
       if (expired) throw Error('Optimization cancelled');
       await new Promise((resolve, reject) => {
         child = spawn(python, [path.join(__dirname, 'optimize_pdf_export.py'), input, output], {windowsHide: true, stdio: 'ignore'});
@@ -67,11 +63,10 @@ function createPdfExportOptimizer() {
   return {handle(req, res) {
     const route = req.url?.split('?')[0];
     if (route === '/api/pdf-export/optimize/status' && req.method === 'GET') {
-      available().then(ok => reply(res, 200, {available: ok, busy, maxBytes: 512 * 1024 * 1024})); return true;
+      available().then(ok => reply(res, 200, {available: ok, busy})); return true;
     }
     if (route !== '/api/pdf-export/optimize' || req.method !== 'POST') return false;
     if (busy) {reply(res, 503, {error: 'Optimizer busy'}); return true;}
-    if (Number(req.headers['content-length']) > 512 * 1024 * 1024) {reply(res, 413, {error: 'PDF too large'}); return true;}
     busy = true;
     available().then(ok => {
       if (!ok || req.destroyed || res.destroyed) {busy = false; reply(res, 503, {error: 'Optimizer unavailable'}); return;}

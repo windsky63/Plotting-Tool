@@ -1,5 +1,6 @@
+import Tooltip from '../ControlTooltip';
 import React from 'react';
-import { Button, Tooltip, Dropdown } from 'antd';
+import { Button, Dropdown } from 'antd';
 import { FontSizeOutlined, LoadingOutlined, CheckCircleOutlined, DownloadOutlined, DownOutlined } from '@ant-design/icons';
 
 /**

@@ -1,3 +1,4 @@
+import Tooltip from '../ControlTooltip';
 ﻿// 矢量元素可视化组件（使用 Canvas 优化性能）
 // 📌 代码版本: 2026-01-20-v2 (修复页面尺寸问题)
 import React, { useRef, useEffect, useState, useMemo, useCallback, useImperativeHandle, forwardRef } from 'react';
@@ -12,7 +13,7 @@ import { detectElbowCandidates } from '../../utils/ElbowDetector';
 import { detectTeeCandidates, detectBranchOutletCandidates } from '../../utils/TeeDetector';
 import { detectValveCandidates } from '../../utils/ValveDetector';
 import { PathTypeInfoPanel } from './PathTypeInfoPanel';
-import { Button, Modal, Select, Space, Tooltip, message } from 'antd';
+import { Button, Modal, Select, Space, message } from 'antd';
 import { DeleteOutlined, LinkOutlined, PlusOutlined } from '@ant-design/icons';
 import { getMaterialQuotaState, getMaterialUsageCounts } from '../../utils/materialQuotaUtils';
 import auditLogService from '../../services/auditLogService';

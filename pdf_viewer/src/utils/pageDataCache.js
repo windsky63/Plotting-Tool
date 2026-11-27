@@ -3,8 +3,19 @@
  * 用于大批量识别时的内存优化，只保留当前页前后N页的数据
  */
 
+import { recognitionDiskStore } from './recognitionDiskStore';
+
+let nextSession = 0;
+
 export class PageDataCache {
-  constructor(cacheSize = 20) {
+  constructor(cacheSize = 20, storage = recognitionDiskStore) {
+    this.storage = storage;
+    this.scope = `${Date.now()}:${++nextSession}:${Math.random()}`;
+    this.revisions = new Map();
+    this.persisted = new Map();
+    this.pendingWrites = new Map();
+    this.pendingReads = new Map();
+    this.listeners = new Set();
     // 缓存窗口大小（当前页前后各保留N页）
     this.cacheSize = cacheSize;
     
@@ -24,12 +35,15 @@ export class PageDataCache {
     // 批量识别模式标志
     this.isBatchMode = false;
     this.batchModeStartPage = null;
-    this.lastTouchedPage = 1;
+    // Background recognition must never change the identity of the visible page.
+    // Before a viewer selects a page, cleanup follows recognition progress.
+    this.visiblePage = null;
+    this.lastRecognizedPage = 1;
   }
 
   /**
    * 提取轻量级数据（保留完整材料/支架数据用于导出，清理大量的detections坐标）
-   * 🚀 优化策略：detections坐标信息占用大量内存，清理后可视化框不显示，但导出功能正常
+   * 详细坐标保存在磁盘缓存中，回到该页时恢复；导出摘要继续常驻内存。
    */
   _extractLightData(data) {
     if (!data) return null;
@@ -45,7 +59,7 @@ export class PageDataCache {
       materials: data.materials || [],
       scaffolds: data.scaffolds || data.scaffoldData || [],
       scaffoldData: data.scaffoldData || data.scaffolds || [],
-      // ❌ 不保留detections（坐标数据占用大量内存，清理后黄色框不显示但导出正常）
+      // 详细坐标不放入常驻摘要，回页时从磁盘恢复。
       // detections: 不保留
     };
   }
@@ -54,7 +68,31 @@ export class PageDataCache {
    * 设置页面数据
    */
   setPageData(pageNum, data) {
-    this.lastTouchedPage = Number(pageNum) || this.lastTouchedPage;
+    pageNum = String(pageNum);
+    const revision = (this.revisions.get(pageNum) || 0) + 1;
+    this.revisions.set(pageNum, revision);
+    this.persisted.delete(pageNum);
+    const scope = this.scope;
+    if (!data) {
+      delete this.lightDataStore[pageNum];
+    } else {
+      // Versioned keys prevent a slow older write from overwriting a newer result.
+      const write = Promise.resolve().then(() => this.storage.write(`${scope}:${pageNum}:${revision}`, data))
+        .then(() => {
+          if (this.scope === scope && this.revisions.get(pageNum) === revision) {
+            this.persisted.set(pageNum, revision);
+            this._performCleanup(this.lastRecognizedPage);
+          }
+        }).catch(error => {
+          if (this.scope === scope && this.revisions.get(pageNum) === revision) {
+            this.lastDiskError = error?.message || String(error);
+          }
+        }).finally(() => {
+          if (this.pendingWrites.get(pageNum) === write) this.pendingWrites.delete(pageNum);
+        });
+      this.pendingWrites.set(pageNum, write);
+    }
+    this.lastRecognizedPage = Number(pageNum) || this.lastRecognizedPage;
     // 保存完整数据
     this.dataStore[pageNum] = data;
     
@@ -68,7 +106,9 @@ export class PageDataCache {
     if (this.cleanupCounter >= this.cleanupInterval) {
       this.cleanupCounter = 0;
       // 延迟清理，避免阻塞当前操作
-      setTimeout(() => this._performCleanup(pageNum), 100);
+      setTimeout(() => {
+        if (this.scope === scope) this._performCleanup(this.lastRecognizedPage);
+      }, 100);
     }
   }
 
@@ -102,6 +142,64 @@ export class PageDataCache {
     }
     
     return null;
+  }
+
+  subscribe(listener) {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  // Task reads never change the visible page or repopulate its display cache.
+  async readFullPage(pageNum, { scope = this.scope } = {}) {
+    pageNum = String(pageNum);
+    const revision = this.revisions.get(pageNum);
+    const check = () => {
+      if (scope !== this.scope || revision !== this.revisions.get(pageNum)) {
+        throw new Error(`第 ${pageNum} 页读取期间文档或识别结果已改变，请重试`);
+      }
+    };
+    check();
+    if (this.dataStore[pageNum]) return this.dataStore[pageNum];
+    if (!revision) return null;
+    await this.pendingWrites.get(pageNum);
+    check();
+    if (this.dataStore[pageNum]) return this.dataStore[pageNum];
+    if (!this.lightDataStore[pageNum]) return null;
+    if (this.persisted.get(pageNum) !== revision) {
+      throw new Error(`第 ${pageNum} 页完整识别结果尚未保存`);
+    }
+    const data = await this.storage.read(`${scope}:${pageNum}:${revision}`);
+    check();
+    if (!data) throw new Error(`第 ${pageNum} 页识别缓存缺失，请重新识别该页`);
+    return data;
+  }
+
+  async restorePage(pageNum) {
+    pageNum = String(pageNum);
+    if (this.dataStore[pageNum]) return this.dataStore[pageNum];
+    if (this.pendingReads.has(pageNum)) return this.pendingReads.get(pageNum);
+    const scope = this.scope;
+    const revision = this.revisions.get(pageNum);
+    if (!revision || this.persisted.get(pageNum) !== revision) return null;
+    const read = Promise.resolve().then(() => this.storage.read(`${scope}:${pageNum}:${revision}`))
+      .then(data => {
+        if (this.scope !== scope || this.revisions.get(pageNum) !== revision) return null;
+        if (!data) throw new Error(`第 ${pageNum} 页识别缓存缺失`);
+        // A late read after navigation must not repopulate distant pages.
+        if (this.visiblePage !== Number(pageNum)) return null;
+        this.dataStore[pageNum] = data;
+        this.listeners.forEach(listener => listener());
+        return data;
+      }).finally(() => {
+        if (this.pendingReads.get(pageNum) === read) this.pendingReads.delete(pageNum);
+      });
+    this.pendingReads.set(pageNum, read);
+    return read;
+  }
+
+  async showPage(pageNum) {
+    this.visiblePage = Math.max(1, Number(pageNum) || 1);
+    return this.restorePage(this.visiblePage);
   }
 
   /**
@@ -150,6 +248,9 @@ export class PageDataCache {
    * 执行内存清理（保留当前页前后N页的完整数据）
    */
   _performCleanup(currentPage, forcedCacheSize = null) {
+    // All cleanup paths (including delayed jobs and emergency cleanup) protect
+    // the user's current page rather than the page most recently recognized.
+    currentPage = Math.max(1, Number(this.visiblePage ?? currentPage) || 1);
     // 批量识别模式：增大缓存窗口到30页（从5页提升）
     // 保证用户翻页时仍能看到附近页面的完整数据
     const effectiveCacheSize = Number.isFinite(forcedCacheSize)
@@ -164,7 +265,9 @@ export class PageDataCache {
     // 找出需要清理完整数据的页面
     for (const pageNum in this.dataStore) {
       const page = parseInt(pageNum);
-      if (page < minPage || page > maxPage) {
+      if ((page < minPage || page > maxPage) &&
+          this.persisted.get(pageNum) === this.revisions.get(pageNum) &&
+          this.persisted.has(pageNum)) {
         pagesToRemove.push(pageNum);
       }
     }
@@ -197,7 +300,7 @@ export class PageDataCache {
    * 内存达到临界值时立即缩小完整数据窗口。
    * 此路径有意忽略批量模式的 30 页窗口；轻量数据和识别状态仍保留。
    */
-  emergencyCleanup(currentPage = this.lastTouchedPage) {
+  emergencyCleanup(currentPage = this.visiblePage ?? this.lastRecognizedPage) {
     const page = Math.max(1, Number(currentPage) || 1);
     this._performCleanup(page, 2);
     return this.getStats();
@@ -247,12 +350,19 @@ export class PageDataCache {
    * 重置缓存
    */
   reset() {
+    this.scope = `${Date.now()}:${++nextSession}:${Math.random()}`;
+    this.revisions.clear();
+    this.persisted.clear();
+    this.pendingWrites.clear();
+    this.pendingReads.clear();
+    this.storage.prune?.().catch(() => {});
     this.dataStore = {};
     this.statusStore = {};
     this.lightDataStore = {};
     this.recognizedCount = 0;
     this.cleanupCounter = 0;
-    this.lastTouchedPage = 1;
+    this.visiblePage = null;
+    this.lastRecognizedPage = 1;
     console.log('🔄 页面数据缓存已重置');
   }
 
@@ -269,4 +379,3 @@ export class PageDataCache {
 const pageDataCache = new PageDataCache(20); // 默认保留前后20页
 
 export default pageDataCache;
-

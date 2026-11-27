@@ -23,7 +23,7 @@ test('continued cloud failures display persistent banner and its retry is action
   await change(() => {store.edited(1); store.saved('local', 1); store.failed('cloud', '503');});
   expect(node.querySelector('.draft-save-warning')).toBeNull();
   await change(() => store.failed('cloud', '503'));
-  expect(node.textContent).toContain('本机已保存最新修改');
+  expect(node.textContent).toContain('本机草稿已保存');
   expect(node.querySelector('.draft-save-warning')).not.toBeNull();
   await change(() => [...node.querySelectorAll('button')].find(b => b.textContent === '立即重试').click());
   expect(props.onRetry).toHaveBeenCalledTimes(1);
@@ -46,6 +46,6 @@ test('timer escalates unsynchronized edits without another user action', async (
 test('new edits replace saved text immediately and old acknowledgements cannot restore it', async () => {
   await change(() => {store.edited(1); store.saved('local', 1); store.saved('cloud', 1);});
   await change(() => {store.edited(2); store.saved('local', 1);});
-  expect(node.textContent).not.toContain('本机已保存最新修改');
-  expect(node.textContent).not.toContain('云端已同步最新修改');
+  expect(node.textContent).not.toContain('本机草稿已保存');
+  expect(node.textContent).not.toContain('云端草稿已同步');
 });

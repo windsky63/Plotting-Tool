@@ -718,7 +718,7 @@ export const MultiPageProcessPanel = ({
     const retainedVectors = multiPageBatchService.getVectorPageSummary();
     const retainedTexts = multiPageBatchService.pageTextDetections || {};
     const hasCompletedTextDetection = Object.values(retainedTexts).some(result => (
-      result && Object.prototype.hasOwnProperty.call(result, 'detections')
+      result && (result.hasFullText || Object.prototype.hasOwnProperty.call(result, 'detections'))
     ));
     const retainedWelds = multiPageBatchService.pageWelds || {};
     const retainedPipelines = multiPageBatchService.pagePipelines || {};
@@ -918,6 +918,7 @@ export const MultiPageProcessPanel = ({
         message.error(`处理错误${page ? ` (第${page}页)` : ''}: ${err.message}`);
       }
     });
+    return () => { multiPageBatchService.setCallbacks({}); };
   }, []);
 
   useEffect(() => {
@@ -1031,7 +1032,7 @@ export const MultiPageProcessPanel = ({
         onTextsDetected(result);
       }
 
-      const totalTexts = Object.values(result).reduce((sum, data) => sum + (data.detections?.length || 0), 0);
+      const totalTexts = Object.values(result).reduce((sum, data) => sum + (data.detectionCount ?? data.detections?.length ?? 0), 0);
       const matchedPages = Object.values(result).filter(data => data?.pipelineStatus === 'matched').length;
       const unresolvedPages = Object.values(result).filter(data => data?.pipelineStatus !== 'matched').length;
       const mineruPages = Object.values(result).filter(data => data?.pipelineEngine === 'mineru').length;
@@ -1099,9 +1100,7 @@ export const MultiPageProcessPanel = ({
       const pageDetails = [];
       for (let page = Number(startPage); page <= Number(endPage); page += 1) {
         const notices = result?.[page] || result?.[String(page)] || [];
-        const textResult = multiPageBatchService.pageSpecialWeldTextDetections?.[page]
-          || multiPageBatchService.pageSpecialWeldTextDetections?.[String(page)]
-          || {};
+        const textResult = await multiPageBatchService.getTextResult(page, 'special') || {};
         pageDetails.push({
           page,
           noticeTypes: notices.map(item => item.type),

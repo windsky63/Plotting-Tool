@@ -6,7 +6,7 @@ import {getDraftSaveHealth} from '../utils/draftSaveHealth';
 const Container = styled.div`
   position: fixed;
   top: var(--toolbar-height, 56px);
-  left: 0; right: 0; z-index: 5500;
+  left: 0; right: 0; z-index: 200;
   background: #f8fafc; border-bottom: 1px solid #dce4ed;
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
   font-size: 13px; color: #334155;
@@ -49,7 +49,8 @@ export default function DraftSaveStatus({store, hasDocument = true, onRetry, onE
     return () => clearInterval(timer);
   }, [health.pending]);
   useEffect(() => {
-    const update = () => document.documentElement.style.setProperty('--draft-status-height', `${element.current?.getBoundingClientRect().height || 0}px`);
+    // Reserve layout pixels, as the toolbar does, so UI zoom is not counted twice.
+    const update = () => document.documentElement.style.setProperty('--draft-status-height', `${element.current?.offsetHeight || 0}px`);
     update();
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(update) : null;
     if (element.current) observer?.observe(element.current);
@@ -65,7 +66,7 @@ export default function DraftSaveStatus({store, hasDocument = true, onRetry, onE
     if (!state.edited) cloudWarningSeen.current = false;
     if (health.danger && !dangerShown.current) {
       dangerShown.current = true;
-      dangerModal.current = Modal.confirm({zIndex: 8000, title: '最新修改尚未保存到本机或云端',
+      dangerModal.current = Modal.confirm({zIndex: 8000, title: '本机与云端草稿均未保存最新修改',
         content: '本机和云端草稿均保存失败。建议立即导出可编辑 PDF 备份；失败提示会保留，直到保存恢复。',
         okText: '导出可编辑 PDF', cancelText: '我已知晓',
         onOk: () => handlers.current.onExport()});
@@ -79,10 +80,10 @@ export default function DraftSaveStatus({store, hasDocument = true, onRetry, onE
     try {await onRetry();} catch {message.error('重试未完成，请查看保存详情');}
     finally {setRetrying(false);}
   };
-  const localText = !hasDocument ? '本机：等待打开 PDF' : health.localCurrent ? '本机已保存最新修改' : state.local.error ? '本机最新修改未保存' :
-    state.local.saving ? '本机保存中' : state.edited ? '本机待保存' : '本机：暂无新增修改';
-  const cloudText = !hasDocument ? '云端：等待打开 PDF' : health.cloudCurrent ? '云端已同步最新修改' : state.cloud.error ? '云端未同步' :
-    state.cloud.saving ? '云端同步中' : state.edited ? '云端待同步' : '云端：暂无新增修改';
+  const localText = !hasDocument ? '本机草稿：等待打开 PDF' : health.localCurrent ? '本机草稿已保存' : state.local.error ? '本机草稿未保存最新修改' :
+    state.local.saving ? '本机草稿保存中' : state.edited ? '本机草稿待保存' : '本机草稿：暂无新增修改';
+  const cloudText = !hasDocument ? '云端草稿：等待打开 PDF' : health.cloudCurrent ? '云端草稿已同步' : state.cloud.error ? '云端草稿未同步' :
+    state.cloud.saving ? '云端草稿同步中' : state.edited ? '云端草稿待同步' : '云端草稿：暂无新增修改';
   const channelClass = (target, current) => `draft-channel ${!hasDocument ? '' : current ? 'saved' : state[target].error ? (health.danger ? 'danger' : 'error') : state.edited ? 'pending' : ''}`;
   return <>
     <Container ref={element} data-draft-save-status>
@@ -99,7 +100,7 @@ export default function DraftSaveStatus({store, hasDocument = true, onRetry, onE
         </div>
       </div>
       {hasDocument && health.warning && <div className={`draft-save-warning${health.danger ? ' danger' : ''}`} role="alert">
-        <strong>{health.danger ? '最新修改尚未保存到本机或云端，请立即备份' : health.localWarning ? '本机草稿尚未保存最新修改' : '云端草稿尚未同步'}</strong>
+        <strong>{health.danger ? '本机与云端草稿均未保存最新修改，请立即备份' : health.localWarning ? '本机草稿尚未保存最新修改' : '云端草稿尚未同步'}</strong>
         <div>上次云端保存成功：{time(state.cloud.savedAt)} {age(state.cloud.savedAt, now)}。{localText}。</div>
         <div className="draft-warning-actions">
           <Button loading={retrying} onClick={retry}>立即重试</Button>
@@ -118,7 +119,7 @@ export default function DraftSaveStatus({store, hasDocument = true, onRetry, onE
       <p>云端最后成功：{time(state.cloud.savedAt)} {age(state.cloud.savedAt, now)}</p>
       {state.local.error && <p>本机失败原因：{state.local.error}</p>}
       {state.cloud.error && <p>云端失败原因：{state.cloud.error}。连续失败 {state.cloud.failures} 次。</p>}
-      <p>“已保存最新修改”以当前文件的保存回执为准。普通云端失败每 60 秒自动重试；接口不存在时，请修复服务后点击立即重试。</p>
+      <p>以上状态仅表示草稿备份，不代表 PDF 已保存。云端同步失败后会自动重试；服务不可用时请联系管理员。</p>
     </Modal>
   </>;
 }

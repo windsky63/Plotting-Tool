@@ -1,5 +1,5 @@
+import Tooltip from './ControlTooltip';
 import React from 'react';
-import { Tooltip } from 'antd';
 
 export default function BatchControlTitle({ children, tip }) {
   return <Tooltip title={tip}>

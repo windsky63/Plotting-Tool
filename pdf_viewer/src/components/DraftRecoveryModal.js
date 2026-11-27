@@ -67,8 +67,8 @@ export default function DraftRecoveryModal({open, fileInfo, localDraft, cloudSta
   return <Modal title="恢复标注草稿" open={open} width={900} centered zIndex={8000} onCancel={() => onClose(false)}
     footer={<Space wrap><Button onClick={() => {onClose(false); onChoosePdf();}} disabled={restoring}>选择对应 PDF</Button>
       <Button onClick={() => setRefresh(value => value + 1)} loading={loading} disabled={restoring}>重新查询</Button>
-      <Button onClick={() => onClose(false)} disabled={restoring}>稍后恢复 / 保留 PDF 标注</Button></Space>}>
-    <p>时间用于推荐；较早或时间相同的草稿也可以选择恢复。恢复会替换当前工作区的标注。</p>
+      <Button onClick={() => onClose(false)} disabled={restoring}>暂不恢复</Button></Space>}>
+    <p>可选择任意可用版本，恢复会替换当前标注；暂不恢复则保持不变。</p>
     {!fileInfo && <Alert type="info" showIcon message="尚未选择图纸：可查看本机草稿；选择对应 PDF 后查询云端草稿。" />}
     {fileInfo && <p>图纸：{fileInfo.name}　项目：{fileInfo.projectName || '未指定'}</p>}
     {errors.map((error, i) => <Alert key={i} type="warning" showIcon message={error} style={{marginBottom: 8}} />)}

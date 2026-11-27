@@ -1,5 +1,6 @@
+import Tooltip from './ControlTooltip';
 import React, { useState, useEffect } from 'react';
-import { Layout, Tabs, List, Avatar, Tag, Button, Empty, Tooltip } from 'antd';
+import { Layout, Tabs, List, Avatar, Tag, Button, Empty} from 'antd';
 import { 
   FileTextOutlined, 
   HighlightOutlined, 

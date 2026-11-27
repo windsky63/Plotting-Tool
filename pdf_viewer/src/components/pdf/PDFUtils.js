@@ -6,7 +6,6 @@
 import { useCallback } from 'react';
 import { message } from 'antd';
 import * as XLSX from 'xlsx';
-import { OCRUtils } from '../../utils/ocrUtils';
 
 export const usePDFUtils = ({
   // 状态数据
@@ -178,30 +177,6 @@ export const usePDFUtils = ({
     
     return new Promise(async (resolve, reject) => {
       try {
-        // 获取图片数据 (Base64)
-        let base64Image;
-        
-        if (renderMode === 'svg') {
-          // SVG模式：使用OCRUtils进行离屏渲染截图
-          const ocrUtils = new OCRUtils(pageRefsRef, currentPage, scale, pageObjectsRef);
-          try {
-            base64Image = await ocrUtils.getRegionBase64(region);
-          } catch (e) {
-            console.error('SVG模式截图失败:', e);
-            // 降级尝试：如果Canvas可用（可能混合模式），尝试从Canvas获取
-            if (canvas) {
-               base64Image = canvas.toDataURL('image/png').split(',')[1];
-            } else {
-               throw e;
-            }
-          }
-        } else {
-          // Canvas模式：直接从Canvas获取
-          if (!canvas) throw new Error('Canvas元素未找到');
-          base64Image = canvas.toDataURL('image/png').split(',')[1];
-        }
-
-        // 获取PDF文件的ArrayBuffer
         let arrayBuffer;
         if (typeof file === 'string') {
           // 如果是URL，需要先获取ArrayBuffer

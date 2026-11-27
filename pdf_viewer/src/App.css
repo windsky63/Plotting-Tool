@@ -125,13 +125,10 @@
   border-left: 3px solid #1890ff !important;
 }
 
-/* Ensure toolbar-triggered popups are rendered above the fixed toolbar. */
-.ant-dropdown,
-.ant-popover,
-.ant-select-dropdown,
-.ant-picker-dropdown,
-.ant-tooltip {
-  z-index: 6001 !important;
+/* Workspace chrome stays below Ant Design dialogs (base z-index: 1000).
+   Let Ant Design manage popup layers, including popups inside nested dialogs. */
+:root {
+  --workspace-top: calc(var(--toolbar-height, 56px) + var(--draft-status-height, 0px));
 }
 
 /* Keep operation feedback below the fixed toolbar and above every viewer

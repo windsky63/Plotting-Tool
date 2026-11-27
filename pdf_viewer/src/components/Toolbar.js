@@ -1,3 +1,4 @@
+import Tooltip from './ControlTooltip';
 import React, { useState, useRef, useEffect } from 'react';
 import {isElectron} from '../utils/platformDetect';
 import {
@@ -7,9 +8,7 @@ import {
   Select,
   Slider,
   Space,
-  Tooltip,
   Divider,
-  Upload,
   message,
   Popover,
   Dropdown,
@@ -19,7 +18,6 @@ import {
 } from 'antd';
 import {
   FileAddOutlined,
-  SearchOutlined,
   ZoomInOutlined,
   ZoomOutOutlined,
   LeftOutlined,
@@ -70,7 +68,7 @@ const ToolbarContainer = styled.div`
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
   min-height: ${TOOLBAR_LAYOUT_HEIGHT}px;
   flex-shrink: 0;
-  z-index: 6000;
+  z-index: 300;
   --toolbar-control-height: ${TOOLBAR_CONTROL_HEIGHT}px;
   
   .ant-btn {
@@ -352,6 +350,7 @@ const Toolbar = ({
   onMergeEditablePDF,
   onSplitEditablePDF,
   templateUploaded = false,
+  templateMaterialArea = null,
   pdfFile = null,
   ocrContext = null,
   // 新增材料编码相关参数
@@ -362,9 +361,6 @@ const Toolbar = ({
   // 混合模板相关参数
   mixedTemplateUploaded = false,
   onUploadTritium,
-  // Web端缩放
-  webZoomFactor = 1.0,
-  onWebZoomChange,
   canvasPerformanceMode = 'smooth',
   onCanvasPerformanceModeChange,
   pageRenderingMode = 'server',
@@ -373,12 +369,10 @@ const Toolbar = ({
   weldAdjustmentMode = 'idle',
   onWeldAdjustmentAction
 }) => {
-  const [searchValue, setSearchValue] = useState('');
   const [pageInput, setPageInput] = useState(currentPage?.toString() || '1');
   const [scaleSelectOpen, setScaleSelectOpen] = useState(false);
   const [pipeSegmentSettingsOpen, setPipeSegmentSettingsOpen] = useState(false);
   const [auxiliaryToolsExpanded, setAuxiliaryToolsExpanded] = useState(false);
-  const fileInputRef = useRef(null);
   const scaleSelectRef = useRef(null);
 
   // MinerU 页码选择弹窗状态
@@ -527,16 +521,6 @@ const Toolbar = ({
     { label: '无边框', value: 'none', icon: '—' }
   ];
 
-  const handleFileUpload = (info) => {
-    if (info.file.status === 'done' || info.file.originFileObj) {
-      const file = info.file.originFileObj || info.file;
-      if (file.type === 'application/pdf') {
-        onFileSelect(file);
-      } else {
-        message.error('请选择PDF文件');
-      }
-    }
-  };
 
   const handlePageInputChange = (e) => {
     setPageInput(e.target.value);
@@ -553,23 +537,10 @@ const Toolbar = ({
   };
 
   const handleScaleChange = (value) => {
-    if (typeof value === 'string') {
-      // 处理特殊缩放模式
-      onScaleChange(value);
-    } else {
-      onScaleChange(value);
-    }
+    onScaleChange(value);
   };
 
-  const handleSearchChange = (e) => {
-    setSearchValue(e.target.value);
-  };
 
-  const handleSearchSubmit = () => {
-    if (searchValue.trim()) {
-      onSearch(searchValue.trim(), []);
-    }
-  };
 
   const colorPickerContent = (
     <div style={{ display: 'flex', flexWrap: 'wrap', width: '120px', gap: '4px' }}>
@@ -975,11 +946,6 @@ const Toolbar = ({
               }
             }, 100);
           }}
-          styles={{
-             popup: {
-               root: { zIndex: 6001 } // 确保下拉菜单在最上层
-             }
-           }}
         />
         
         <Tooltip title="放大">
@@ -1092,7 +1058,7 @@ const Toolbar = ({
               },
               {
                 key: 'text-only',
-                label: '仅清除区域内焊口号',
+                label: '清除区域内编号与备注',
                 icon: <ClearOutlined />,
                 onClick: () => onToggleAreaDeleteMode('text-only')
               }
@@ -1430,9 +1396,9 @@ const Toolbar = ({
               />
 
               <Space.Compact>
-                <Tooltip title={!pdfFile ? '请先选择PDF文件' : !templateUploaded ? '请先导入识别模板' : '选择识别引擎开始识别'}>
+                <Tooltip title={!pdfFile ? '请先选择PDF文件' : !templateUploaded ? '请先导入识别模板，或绘制材料表区域' : !templateMaterialArea ? '识别模板缺少材料表区域，请先绘制材料表区域' : '选择识别引擎开始识别'}>
                   <Dropdown
-                    disabled={!pdfFile || !templateUploaded}
+                    disabled={!pdfFile || !templateUploaded || !templateMaterialArea}
                     trigger={['click']}
                     menu={{
                       items: [
@@ -1460,10 +1426,10 @@ const Toolbar = ({
                     <Button
                       type="primary"
                       icon={<FileTextOutlined />}
-                      disabled={!pdfFile || !templateUploaded}
+                      disabled={!pdfFile || !templateUploaded || !templateMaterialArea}
                       style={{
-                        backgroundColor: (pdfFile && templateUploaded) ? '#52c41a' : undefined,
-                        borderColor: (pdfFile && templateUploaded) ? '#52c41a' : undefined
+                        backgroundColor: (pdfFile && templateUploaded && templateMaterialArea) ? '#52c41a' : undefined,
+                        borderColor: (pdfFile && templateUploaded && templateMaterialArea) ? '#52c41a' : undefined
                       }}
                     >
                       开始识别 ▾
@@ -1473,7 +1439,8 @@ const Toolbar = ({
 
                 <Tooltip title={
                   !pdfFile ? '请先选择PDF文件' :
-                  !templateUploaded ? '请先导入识别模板' :
+                  !templateUploaded ? '请先导入识别模板，或绘制材料表区域' :
+                  !templateMaterialArea ? '识别模板缺少材料表区域，请先绘制材料表区域' :
                   mixedTemplateUploaded ? '阀门识别：同时识别材料表和支架信息（混合模板）' :
                   scaffoldTemplateUploaded ? '支架识别：识别PDF中的支架编号和位置信息' :
                   '材料表识别：识别PDF中的材料清单表格'
@@ -1523,17 +1490,17 @@ const Toolbar = ({
                         }
                       ]
                     }}
-                    disabled={!pdfFile || !templateUploaded}
+                    disabled={!pdfFile || !templateUploaded || !templateMaterialArea}
                     trigger={['click', 'hover']}
                   >
                     <Button
                       type="primary"
-                      disabled={!pdfFile || !templateUploaded}
+                      disabled={!pdfFile || !templateUploaded || !templateMaterialArea}
                       style={{
-                        backgroundColor: (pdfFile && templateUploaded)
+                        backgroundColor: (pdfFile && templateUploaded && templateMaterialArea)
                           ? (mixedTemplateUploaded ? '#eb2f96' : scaffoldTemplateUploaded ? '#722ed1' : '#1890ff')
                           : undefined,
-                        borderColor: (pdfFile && templateUploaded)
+                        borderColor: (pdfFile && templateUploaded && templateMaterialArea)
                           ? (mixedTemplateUploaded ? '#eb2f96' : scaffoldTemplateUploaded ? '#722ed1' : '#1890ff')
                           : undefined,
                         borderLeft: 'none',
@@ -1550,7 +1517,7 @@ const Toolbar = ({
             <Divider type="vertical" />
 
             <ToolbarSection>
-              <Tooltip title="服务端图片适合快速翻页；本地Canvas随缩放重新渲染，可配合旁边的均衡或高清档位查看细节">
+              <Tooltip title="服务端图片适合快速翻页；本地Canvas随缩放重新渲染，可配合旁边的清晰度档位查看细节">
                 <Select
                   aria-label="页面渲染方式"
                   value={pageRenderingMode}
@@ -1563,7 +1530,7 @@ const Toolbar = ({
                   ]}
                 />
               </Tooltip>
-              <Tooltip title="限制本地Canvas像素与内存；流畅档上限150万像素，查看细节可选择均衡或高清。此档位也影响页面缓存内存预算">
+              <Tooltip title="流畅、均衡、高清、超清逐级提高分辨率；原生按屏幕像素比渲染，不限制像素数，大图或高倍缩放时内存占用较高。此档位也影响页面缓存内存预算">
                 <Select
                   aria-label="Canvas性能档位"
                   value={canvasPerformanceMode}
@@ -1573,7 +1540,9 @@ const Toolbar = ({
                   options={[
                     { value: 'smooth', label: '性能：流畅' },
                     { value: 'balanced', label: '性能：均衡' },
-                    { value: 'quality', label: '性能：高清' }
+                    { value: 'quality', label: '性能：高清' },
+                    { value: 'ultra', label: '性能：超清' },
+                    { value: 'native', label: '性能：原生' }
                   ]}
                 />
               </Tooltip>
@@ -1658,6 +1627,7 @@ const Toolbar = ({
             <Divider type="vertical" />
 
             <ToolbarSection>
+              {window.electronAPI?.setZoomFactor && (
               <Tooltip title="界面缩放（适配不同分辨率屏幕）">
                 <Dropdown
                   menu={{
@@ -1680,8 +1650,6 @@ const Toolbar = ({
                         if (result?.success) {
                           message.success(`${key === 'auto' ? '已自动适配' : '界面缩放已设置为'}: ${Math.round(result.zoomFactor * 100)}%`);
                         }
-                      } else if (onWebZoomChange) {
-                        onWebZoomChange(key === 'auto' ? 1.0 : parseFloat(key));
                       } else {
                         message.warning('缩放功能不可用');
                       }
@@ -1692,6 +1660,7 @@ const Toolbar = ({
                   <Button icon={<FontSizeOutlined />}>界面缩放</Button>
                 </Dropdown>
               </Tooltip>
+              )}
               <Tooltip title={rulesPanelVisible ? '隐藏规则面板' : '显示规则面板'}>
                 <Button
                   icon={<SettingOutlined />}

@@ -3,13 +3,17 @@ export const CANVAS_PERFORMANCE_STORAGE_KEY = 'luotu:canvas-performance-mode';
 export const CANVAS_PERFORMANCE_MODES = Object.freeze({
   SMOOTH: 'smooth',
   BALANCED: 'balanced',
-  QUALITY: 'quality'
+  QUALITY: 'quality',
+  ULTRA: 'ultra',
+  NATIVE: 'native'
 });
 
 export const CANVAS_PERFORMANCE_OPTIONS = Object.freeze([
   { value: CANVAS_PERFORMANCE_MODES.SMOOTH, label: '流畅' },
   { value: CANVAS_PERFORMANCE_MODES.BALANCED, label: '均衡' },
-  { value: CANVAS_PERFORMANCE_MODES.QUALITY, label: '高清' }
+  { value: CANVAS_PERFORMANCE_MODES.QUALITY, label: '高清' },
+  { value: CANVAS_PERFORMANCE_MODES.ULTRA, label: '超清' },
+  { value: CANVAS_PERFORMANCE_MODES.NATIVE, label: '原生' }
 ]);
 
 export const normalizeCanvasPerformanceMode = mode => (
@@ -53,6 +57,20 @@ export const getCanvasPerformanceProfile = mode => {
       snapshotMaxPixels: 6 * 1024 * 1024,
       snapshotMaxEntries: 3,
       snapshotLimitBytes: 96 * 1024 * 1024
+    };
+  }
+
+  if (normalizedMode === CANVAS_PERFORMANCE_MODES.ULTRA ||
+      normalizedMode === CANVAS_PERFORMANCE_MODES.NATIVE) {
+    const native = normalizedMode === CANVAS_PERFORMANCE_MODES.NATIVE;
+    return {
+      ...common,
+      maxCanvasPixels: native ? Infinity : 48 * 1024 * 1024,
+      maxOutputScale: native ? Infinity : 5,
+      maxDevicePixelRatio: native ? Infinity : 2,
+      snapshotMaxPixels: 8 * 1024 * 1024,
+      snapshotMaxEntries: 3,
+      snapshotLimitBytes: 128 * 1024 * 1024
     };
   }
 

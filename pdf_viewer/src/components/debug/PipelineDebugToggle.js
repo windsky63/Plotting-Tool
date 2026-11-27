@@ -1,5 +1,6 @@
+import Tooltip from '../ControlTooltip';
 import React from 'react';
-import { Button, Tooltip } from 'antd';
+import { Button} from 'antd';
 import { ApartmentOutlined } from '@ant-design/icons';
 
 export const PipelineDebugToggle = ({ visible, onToggle, embedded = false }) => {

@@ -6,7 +6,6 @@ export async function optimizePdfExport(blob, {onStatus, fetchImpl = fetch, time
     if (!status.ok) throw Error('优化接口尚未部署');
     const health = await status.json();
     if (!health.available || health.busy) throw Error('优化服务不可用或正在忙碌');
-    if (blob.size > health.maxBytes) throw Error('文件超过本次优化大小限制');
     onStatus?.('正在无损优化 PDF 并校验页面和标注数据');
     const response = await fetchImpl('/api/pdf-export/optimize', {method: 'POST',
       headers: {'Content-Type': 'application/pdf'}, body: blob, signal: controller.signal});

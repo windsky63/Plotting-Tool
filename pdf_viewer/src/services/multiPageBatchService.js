@@ -1,3 +1,4 @@
+import { BatchTextStore } from '../utils/batchTextStore';
 /**
  * 多页批量处理服务
  * 实现：多页矢量提取 → 多页OCR文字识别 → 多页焊点识别 → 多页批量编号
@@ -64,6 +65,8 @@ import { fuseRuleAndAiWelds, getAiMergeDistance, getWeldPoint, AI_RULE_HIT_RADIU
 
 class MultiPageBatchService {
   constructor() {
+    this.session = 0;
+    this.textStores = { ocr: new BatchTextStore(), special: new BatchTextStore(), support: new BatchTextStore() };
     this.vectorPages = new PageVectorStore({ rebuild: async (page, scope) => {
       if (!this.vectorPdfDocument || this.vectorPages.scope !== scope) throw new Error('源 PDF 不可用于重新提取矢量');
       return VectorExtractionUtils.extractVectors(await this.vectorPdfDocument.getPage(page));
@@ -106,23 +109,62 @@ class MultiPageBatchService {
     this.onError = null;
   }
 
+  assertSession(session) {
+    if (session !== this.session) throw new Error('批量任务已取消或文档已切换');
+  }
+  async awaitSession(promise, session) {
+    const value = await promise;
+    this.assertSession(session);
+    return value;
+  }
+  storeTextResult(page, data, kind = 'ocr') {
+    const store = this.textStores[kind];
+    store.setPageData(page, data);
+    return store.lightDataStore[String(page)];
+  }
+  async getTextResult(page, kind = 'ocr') {
+    const session = this.session;
+    const store = this.textStores[kind];
+    const summary = store.lightDataStore[String(page)];
+    if (summary && !summary._isLightData) return summary;
+    try {
+      const data = await store.readFullPage(page);
+      this.assertSession(session);
+      return data ? { ...data, ...summary, _isLightData: false } : null;
+    } catch (error) {
+      error.code = 'RECOGNITION_CACHE_READ';
+      throw error;
+    }
+  }
+  get pageTextDetections() { return this.textStores.ocr.lightDataStore; }
+  set pageTextDetections(value) { this.textStores.ocr.reset(); Object.assign(this.textStores.ocr.lightDataStore, value); }
+  get pageSpecialWeldTextDetections() { return this.textStores.special.lightDataStore; }
+  set pageSpecialWeldTextDetections(value) { this.textStores.special.reset(); Object.assign(this.textStores.special.lightDataStore, value); }
+  get pageSupportMaterialTextDetections() { return this.textStores.support.lightDataStore; }
+  set pageSupportMaterialTextDetections(value) { this.textStores.support.reset(); Object.assign(this.textStores.support.lightDataStore, value); }
+
   get pageVectors() { return this.vectorPages.resident; }
   set pageVectors(value) {
     this.vectorPages.clearResident();
     Object.entries(value || {}).forEach(([page, vectors]) => this.vectorPages.retain(Number(page), vectors));
   }
   activateVectorDocument(pdfDocument, scope = VectorExtractionUtils.getDocumentCacheKey()) {
+    if (this.documentScope && scope && this.documentScope !== scope) this.reset();
+    if (scope) this.documentScope = scope;
     if (scope && scope !== this.vectorPages.scope) {
       this.vectorPages.activate(scope); this.pageVectorInfo = {}; this.pagePdfSizes = {};
       this.vectorPdfDocument = null;
     }
     if (pdfDocument) this.vectorPdfDocument = pdfDocument;
   }
-  async getPageVectors(page) { return this.vectorPages.get(page); }
+  async getPageVectors(page) {
+    return this.awaitSession(this.vectorPages.get(page), this.session);
+  }
   async cachePageVectors(page, vectors) {
+    const taskSession = this.session;
     const info = this.getPageInfo(page, vectors);
     if (info) { this.pageVectorInfo = this.pageVectorInfo || {}; this.pageVectorInfo[page] = info; }
-    return this.vectorPages.set(page, vectors);
+    return this.awaitSession(this.vectorPages.set(page, vectors), taskSession);
   }
   getVectorPageSummary() { return this.vectorPages.getSummary(); }
 
@@ -254,6 +296,11 @@ class MultiPageBatchService {
    * 重置状态
    */
   reset() {
+    this.session++;
+    this.documentScope = null;
+    this.vectorPdfDocument = null;
+    VectorExtractionUtils.releasePdfLibSourceDocument();
+    this.vectorPages.activate(`batch:${this.session}:${Date.now()}`);
     this.pageVectors = {};
     this.vectorPages.known.clear();
     this.pageVectorInfo = {};
@@ -339,6 +386,7 @@ class MultiPageBatchService {
    */
   async extractVectorsFromPages(pdfDocument, startPage, endPage) {
     this.activateVectorDocument(pdfDocument);
+    const taskSession = this.session;
     this.updateStep('vectors');
     const total = endPage - startPage + 1;
     
@@ -349,7 +397,7 @@ class MultiPageBatchService {
         this.updateProgress(pageNum - startPage + 1, total, `提取第${pageNum}页矢量信息`);
         
         // 获取页面对象
-        const page = await pdfDocument.getPage(pageNum);
+        const page = await this.awaitSession(pdfDocument.getPage(pageNum), taskSession);
         const pageViewport = page.getViewport({ scale: 1 });
         this.pagePdfSizes[pageNum] = {
           width: pageViewport.width,
@@ -357,17 +405,19 @@ class MultiPageBatchService {
         };
         
         // 提取矢量数据
-        const vectors = await VectorExtractionUtils.extractVectors(page);
+        const vectors = await this.awaitSession(VectorExtractionUtils.extractVectors(page), taskSession);
         
-        await this.cachePageVectors(pageNum, vectors);
+        await this.awaitSession(this.cachePageVectors(pageNum, vectors), taskSession);
         
         console.log(`✅ 第${pageNum}页: 提取到 ${vectors.length} 个矢量元素`);
         // Let React paint progress and process user input between pages.
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await this.awaitSession(new Promise(resolve => setTimeout(resolve, 0)), taskSession);
         
       } catch (error) {
+        this.assertSession(taskSession);
+        if (error.code === 'RECOGNITION_CACHE_READ') throw error;
         this.reportError(error, pageNum);
-        await this.cachePageVectors(pageNum, []);
+        await this.awaitSession(this.cachePageVectors(pageNum, []), taskSession);
       }
     }
 
@@ -387,6 +437,7 @@ class MultiPageBatchService {
    * @returns {Promise<Object>} - 页面OCR数据 {pageNum: {detections, page_info}}
    */
   async detectTextFromPages(pdfPath, startPage, endPage, templateData = null) {
+    const taskSession = this.session;
     this.updateStep('ocr');
     const total = endPage - startPage + 1;
     
@@ -394,7 +445,7 @@ class MultiPageBatchService {
     
     // 确保OCR服务已初始化
     if (!ocrService.port) {
-      await ocrService.initialize();
+      await this.awaitSession(ocrService.initialize(), taskSession);
     }
     
     for (let pageNum = startPage; pageNum <= endPage; pageNum++) {
@@ -421,10 +472,11 @@ class MultiPageBatchService {
           } : {})
         };
 
-        const rawResult = await ocrService.detectTextOnly(pdfPath, pageNum, textDetectionTemplate);
+        const rawResult = await this.awaitSession(ocrService.detectTextOnly(pdfPath, pageNum, textDetectionTemplate), taskSession);
         const result = enrichTextDetectionResult(rawResult, pageNum);
         
-        this.pageTextDetections[pageNum] = result;
+        this.storeTextResult(pageNum, result, 'ocr');
+        await this.awaitSession(this.textStores.ocr.pendingWrites.get(String(pageNum)), taskSession);
         
         console.log(
           `✅ 第${pageNum}页: 识别到 ${result.detections?.length || 0} 个文字区域` +
@@ -434,8 +486,10 @@ class MultiPageBatchService {
         );
         
       } catch (error) {
+        this.assertSession(taskSession);
+        if (error.code === 'RECOGNITION_CACHE_READ') throw error;
         this.reportError(error, pageNum);
-        this.pageTextDetections[pageNum] = enrichTextDetectionResult({ detections: [], page_info: {} }, pageNum);
+        this.storeTextResult(pageNum, enrichTextDetectionResult({ detections: [], page_info: {} }, pageNum), 'ocr');
       }
     }
     
@@ -450,6 +504,7 @@ class MultiPageBatchService {
    * @returns {Promise<Object>} - 页面焊点数据 {pageNum: welds[]}
    */
   async detectWeldsFromPages(startPage, endPage, enableOCRFilter = true, weldRecognitionArea = null) {
+    const taskSession = this.session;
     this.updateStep('welds');
     const total = endPage - startPage + 1;
     
@@ -459,9 +514,9 @@ class MultiPageBatchService {
       this.updateProgress(pageNum - startPage + 1, total, `识别第${pageNum}页焊点`);
       // Let React paint the latest progress and keep pointer/keyboard events
       // responsive before the CPU-heavy work for each page starts.
-      await VectorExtractionUtils.yieldToMainThread();
+      await this.awaitSession(VectorExtractionUtils.yieldToMainThread(), taskSession);
       try {
-        const vectors = await this.getPageVectors(pageNum);
+        const vectors = await this.awaitSession(this.getPageVectors(pageNum), taskSession);
         
         if (!vectors || vectors.length === 0) {
           console.warn(`⚠️ 第${pageNum}页没有矢量数据，跳过焊点识别`);
@@ -513,7 +568,7 @@ class MultiPageBatchService {
         
         // 如果启用OCR过滤，过滤掉在文字区域内的焊点
         if (enableOCRFilter) {
-          const textData = this.pageTextDetections[pageNum];
+          const textData = await this.awaitSession(this.getTextResult(pageNum), taskSession);
           if (textData && textData.detections && textData.detections.length > 0) {
             const filteredResults = filterWeldsOutsideTextRegions(
               welds,
@@ -548,6 +603,8 @@ class MultiPageBatchService {
               console.warn(`第${pageNum}页有 ${confidenceResult.review.length} 个低置信度焊点候选未自动采用，已保留供人工检查`);
             }
           } catch (error) {
+        this.assertSession(taskSession);
+        if (error.code === 'RECOGNITION_CACHE_READ') throw error;
             console.warn(`   ⚠️ 第${pageNum}页单线段关联失败:`, error);
             this.pageWeldReviewCandidates[pageNum] = [];
             this.pageWeldRecognitionDiagnostics[pageNum] = {
@@ -582,17 +639,19 @@ class MultiPageBatchService {
         console.log(`✅ 第${pageNum}页: 识别到 ${welds.length} 个焊点`);
         
       } catch (error) {
+        this.assertSession(taskSession);
+        if (error.code === 'RECOGNITION_CACHE_READ') throw error;
         this.reportError(error, pageNum);
         this.pageWelds[pageNum] = [];
         this.pageWeldReviewCandidates[pageNum] = [];
       } finally {
-        delete this.pageRecognizers[pageNum];
+        if (taskSession === this.session) delete this.pageRecognizers[pageNum];
       }
     }
 
     // Give the final page result a chance to render before the following
     // fitting-recognition stage begins.
-    await VectorExtractionUtils.yieldToMainThread();
+    await this.awaitSession(VectorExtractionUtils.yieldToMainThread(), taskSession);
     this.releaseTransientRecognitionCaches(
       Array.from(
         { length: Math.max(0, Number(endPage) - Number(startPage) + 1) },
@@ -969,6 +1028,7 @@ class MultiPageBatchService {
   }
 
   async detectFittingsFromPages(startPage, endPage, weldRecognitionArea = null, materialRowsByPage = {}) {
+    const taskSession = this.session;
     // Fitting recognition is a sub-stage of weld recognition in the existing
     // five-step UI. Publishing a new unknown step makes the panel map it to 0.
     this.updateStep('welds');
@@ -979,7 +1039,7 @@ class MultiPageBatchService {
     for (let pageNum = firstPage; pageNum <= lastPage; pageNum += 1) {
       this.updateProgress(pageNum - firstPage + 1, total, `识别第${pageNum}页管件`);
       try {
-        const vectors = await this.getPageVectors(pageNum);
+        const vectors = await this.awaitSession(this.getPageVectors(pageNum), taskSession);
         const welds = this.pageWelds?.[pageNum] || [];
         const pageInfo = this.getPageInfo(pageNum, vectors);
         const pageDiagonal = Math.hypot(
@@ -1041,7 +1101,7 @@ class MultiPageBatchService {
         // Paddle may return tiny empty boxes around linework.  They are not
         // text and must not suppress a fitting candidate; meaningful text
         // boxes continue to participate in the existing filter.
-        const textDetections = (this.pageTextDetections?.[pageNum]?.detections || [])
+        const textDetections = ((await this.awaitSession(this.getTextResult(pageNum), taskSession))?.detections || [])
           .filter(detection => String(detection?.text || '').trim().length > 0);
         if (textDetections.length > 0 && pageInfo) {
           candidates = candidates.filter(candidate => (
@@ -1120,10 +1180,12 @@ class MultiPageBatchService {
           radialValidatedCandidates: candidates.filter(item => item.radialVectorInferred).length
         });
       } catch (error) {
+        this.assertSession(taskSession);
+        if (error.code === 'RECOGNITION_CACHE_READ') throw error;
         console.warn(`[MultiPageFitting] 第${pageNum}页识别失败`, error);
         this.pageFittings[pageNum] = [];
       }
-      await new Promise(resolve => setTimeout(resolve, 0));
+      await this.awaitSession(new Promise(resolve => setTimeout(resolve, 0)), taskSession);
     }
     return this.pageFittings;
   }
@@ -1136,6 +1198,7 @@ class MultiPageBatchService {
     weldRecognitionArea,
     pdfDocument = null
   ) {
+    const taskSession = this.session;
     const noticesByPage = {};
     const firstPage = Number(startPage);
     const lastPage = Number(endPage);
@@ -1148,18 +1211,18 @@ class MultiPageBatchService {
     // only a fallback for pages whose requested area has no text layer.
     if (pdfDocument?.getPage) {
       this.updateProgress(0, lastPage - firstPage + 1, '读取本地 PDF 文字层');
-      const [localMaterialResults, localWeldResults] = await Promise.all([
+      const [localMaterialResults, localWeldResults] = await this.awaitSession(Promise.all([
         this.extractPdfTextFromAreaPages(pdfDocument, firstPage, lastPage, materialArea),
         this.extractPdfTextFromAreaPages(pdfDocument, firstPage, lastPage, weldRecognitionArea)
-      ]);
+      ]), taskSession);
       for (let pageNum = firstPage; pageNum <= lastPage; pageNum += 1) {
         const materialResult = localMaterialResults?.[pageNum];
         const weldResult = localWeldResults?.[pageNum];
         if (!this.pageSupportMaterialTextDetections[pageNum] && materialResult?.detections?.length > 0) {
-          this.pageSupportMaterialTextDetections[pageNum] = materialResult;
+          this.storeTextResult(pageNum, materialResult, 'support');
         }
         if (!this.pageSpecialWeldTextDetections[pageNum] && weldResult?.detections?.length > 0) {
-          this.pageSpecialWeldTextDetections[pageNum] = weldResult;
+          this.storeTextResult(pageNum, weldResult, 'special');
         }
       }
     }
@@ -1173,35 +1236,35 @@ class MultiPageBatchService {
 
     if (missingMaterialPages.length > 0 || missingWeldPages.length > 0) {
       this.updateProgress(0, Math.max(missingMaterialPages.length, missingWeldPages.length), '识别材料表支架文案和静电接地文字');
-      const [materialResults, weldResults] = await Promise.all([
+      const [materialResults, weldResults] = await this.awaitSession(Promise.all([
         missingMaterialPages.length > 0
           ? ocrService.recognizeScaffoldAreaPages(pdfPathOrFile, materialArea, firstPage, lastPage, missingMaterialPages)
           : Promise.resolve({}),
         missingWeldPages.length > 0
           ? ocrService.recognizeScaffoldAreaPages(pdfPathOrFile, weldRecognitionArea, firstPage, lastPage, missingWeldPages)
           : Promise.resolve({})
-      ]);
+      ]), taskSession);
       missingMaterialPages.forEach(pageNum => {
-        this.pageSupportMaterialTextDetections[pageNum] = materialResults?.[pageNum] || {
+        this.storeTextResult(pageNum, materialResults?.[pageNum] || {
           detections: [],
           page_info: {},
           source: 'material-area-support-ocr-batch'
-        };
+        }, 'support');
       });
       missingWeldPages.forEach(pageNum => {
-        this.pageSpecialWeldTextDetections[pageNum] = weldResults?.[pageNum] || {
+        this.storeTextResult(pageNum, weldResults?.[pageNum] || {
           detections: [],
           page_info: {},
           source: 'weld-area-grounding-ocr-batch'
-        };
+        }, 'special');
       });
     }
 
     for (let pageNum = firstPage; pageNum <= lastPage; pageNum += 1) {
-      const vectors = await this.getPageVectors(pageNum);
+      const vectors = await this.awaitSession(this.getPageVectors(pageNum), taskSession);
       const fallbackPageInfo = this.getPageInfo(pageNum, vectors) || {};
-      const materialTextData = this.pageSupportMaterialTextDetections[pageNum] || {};
-      const weldTextData = this.pageSpecialWeldTextDetections[pageNum] || {};
+      const materialTextData = await this.awaitSession(this.getTextResult(pageNum, 'support'), taskSession) || {};
+      const weldTextData = await this.awaitSession(this.getTextResult(pageNum, 'special'), taskSession) || {};
       const supportWelds = extractWeldedSupportWelds({
         detections: materialTextData.detections || [],
         pageInfo: materialTextData.page_info || fallbackPageInfo,
@@ -1305,6 +1368,7 @@ class MultiPageBatchService {
   }
 
   async detectStaticGroundingNoticesFromArea(pdfPathOrFile, startPage, endPage, weldRecognitionArea, pdfDocument = null) {
+    const taskSession = this.session;
     if (!weldRecognitionArea) throw new Error('特殊块识别需要焊点区域');
     const firstPage = Number(startPage);
     const lastPage = Number(endPage);
@@ -1331,7 +1395,7 @@ class MultiPageBatchService {
     // Special blocks only need a keyword check.  Run one source page per job
     // through the normal MinerU API so page mapping remains exact and this
     // flow no longer depends on the IDF tool's twelve-page upload batches.
-    const mineruResults = await ocrService.recognizeSpecialBlockAreasDirectWithMinerU(
+    const mineruResults = await this.awaitSession(ocrService.recognizeSpecialBlockAreasDirectWithMinerU(
       pdfPathOrFile,
       weldRecognitionArea,
       pageNums,
@@ -1340,7 +1404,7 @@ class MultiPageBatchService {
         100,
         progress?.phase || '特殊块 MinerU 直接识别'
       )
-    );
+    ), taskSession);
 
     const parseMineruPage = (pageNum, mineruItem, previousContent = '') => {
         const texts = [];
@@ -1351,6 +1415,8 @@ class MultiPageBatchService {
           try {
             parsedMineruContent = JSON.parse(rawMineruContent);
           } catch (error) {
+        this.assertSession(taskSession);
+        if (error.code === 'RECOGNITION_CACHE_READ') throw error;
             parsedMineruContent = rawMineruContent;
           }
         }
@@ -1379,7 +1445,7 @@ class MultiPageBatchService {
           width,
           height
         };
-        this.pageSpecialWeldTextDetections[pageNum] = {
+        this.storeTextResult(pageNum, {
           detections: matchedTexts.map(matchedText => ({
             text: matchedText,
             box: [[0, 0], [width, 0], [width, height], [0, height]],
@@ -1390,7 +1456,7 @@ class MultiPageBatchService {
           source: mineruItem?.source || 'special-block-direct-mineru',
           rawTexts: texts,
           rawContent: texts.join('\n')
-        };
+        }, 'special');
         return {
           matched: matchedTexts.length > 0,
           retryHint: isStaticGroundingRetryHint(texts.join('\n'))
@@ -1398,10 +1464,10 @@ class MultiPageBatchService {
       };
 
     const retryPages = [];
-    pageNums.forEach(pageNum => {
+    for (const pageNum of pageNums) {
       const parsed = parseMineruPage(pageNum, mineruResults?.[pageNum]);
       if (!parsed.matched && parsed.retryHint) retryPages.push(pageNum);
-    });
+    };
 
     if (retryPages.length > 0) {
       const area = weldRecognitionArea || {};
@@ -1415,7 +1481,7 @@ class MultiPageBatchService {
       retryArea.width = Math.min(1 - retryArea.x, Number(area.width || 1) + padX * 2);
       retryArea.height = Math.min(1 - retryArea.y, Number(area.height || 1) + padY * 2);
 
-      const retryResults = await ocrService.recognizeSpecialBlockAreasDirectWithMinerU(
+      const retryResults = await this.awaitSession(ocrService.recognizeSpecialBlockAreasDirectWithMinerU(
         pdfPathOrFile,
         retryArea,
         retryPages,
@@ -1424,24 +1490,24 @@ class MultiPageBatchService {
           100,
           `特殊块候选页补识别：${progress?.phase || `${retryPages.length} 页`}`
         )
-      );
-      retryPages.forEach(pageNum => {
+      ), taskSession);
+      for (const pageNum of retryPages) {
         parseMineruPage(
           pageNum,
           {
             ...(retryResults?.[pageNum] || {}),
             source: 'special-block-direct-mineru-retry'
           },
-          this.pageSpecialWeldTextDetections[pageNum]?.rawContent || ''
+          (await this.awaitSession(this.getTextResult(pageNum, 'special'), taskSession))?.rawContent || ''
         );
-      });
+      }
     }
     this.updateProgress(100, 100, '特殊块识别完成');
 
     const nextNotices = { ...(this.pageSpecialWeldNotices || {}) };
-    pageNums.forEach(pageNum => {
+    for (const pageNum of pageNums) {
       const vectors = this.pageVectors[pageNum] || [];
-      const textData = this.pageSpecialWeldTextDetections[pageNum] || {};
+      const textData = await this.awaitSession(this.getTextResult(pageNum, 'special'), taskSession) || {};
       const grounding = extractStaticGroundingNotices({
         detections: textData.detections || [],
         pageInfo: textData.page_info || this.getPageInfo(pageNum, vectors) || {},
@@ -1454,12 +1520,13 @@ class MultiPageBatchService {
       const merged = [...preserved, ...grounding];
       if (merged.length > 0) nextNotices[pageNum] = merged;
       else delete nextNotices[pageNum];
-    });
+    };
     this.pageSpecialWeldNotices = nextNotices;
     return nextNotices;
   }
 
   async extractPdfTextFromAreaPages(pdfDocument, startPage, endPage, area) {
+    const taskSession = this.session;
     if (!pdfDocument?.getPage || !area) return {};
     const pageNums = Array.from(
       { length: Math.max(0, Number(endPage) - Number(startPage) + 1) },
@@ -1473,9 +1540,9 @@ class MultiPageBatchService {
         const index = nextIndex;
         nextIndex += 1;
         const pageNum = pageNums[index];
-        const page = await pdfDocument.getPage(pageNum);
+        const page = await this.awaitSession(pdfDocument.getPage(pageNum), taskSession);
         const viewport = page.getViewport({ scale: 1 });
-        const textContent = await page.getTextContent();
+        const textContent = await this.awaitSession(page.getTextContent(), taskSession);
         const minX = Number(area.x || 0) * viewport.width;
         const minY = Number(area.y || 0) * viewport.height;
         const maxX = minX + Number(area.width || 0) * viewport.width;
@@ -1551,7 +1618,7 @@ class MultiPageBatchService {
       }
     };
 
-    await Promise.all(Array.from({ length: Math.min(4, pageNums.length) }, () => worker()));
+    await this.awaitSession(Promise.all(Array.from({ length: Math.min(4, pageNums.length) }, () => worker())), taskSession);
     return results;
   }
 
@@ -1562,6 +1629,7 @@ class MultiPageBatchService {
    * @returns {Promise<Object>} - 页面管道数据 {pageNum: {pipelines, mainPipes, branchPipes, ...}}
    */
   async detectPipelinesFromPages(startPage, endPage) {
+    const taskSession = this.session;
     this.updateStep('pipelines');
     const total = endPage - startPage + 1;
     
@@ -2941,6 +3009,7 @@ class MultiPageBatchService {
    * @returns {Promise<Object>} - 处理结果
    */
   async runFullProcess(pdfDocument, pdfPath, startPage, endPage, options = {}) {
+    let taskSession = this.session;
     const {
       enableOCRFilter = true,
       startNumber = 1,
@@ -2948,14 +3017,15 @@ class MultiPageBatchService {
       templateData = null
     } = options;
     const weldRecognitionArea = options.weldRecognitionArea || templateData?.weldRecognitionArea || null;
-    this.weldRecognitionArea = weldRecognitionArea;
     
     if (this.isProcessing) {
       throw new Error('已有处理任务在进行中');
     }
     
-    this.isProcessing = true;
     this.reset();
+    taskSession = this.session;
+    this.weldRecognitionArea = weldRecognitionArea;
+    this.isProcessing = true;
     
     const startTime = performance.now();
     
@@ -2966,18 +3036,18 @@ class MultiPageBatchService {
       
       // 步骤1：多页矢量提取
       console.log('\n📐 步骤1/4: 多页矢量信息提取...');
-      await this.extractVectorsFromPages(pdfDocument, startPage, endPage);
+      await this.awaitSession(this.extractVectorsFromPages(pdfDocument, startPage, endPage), taskSession);
       
       // 步骤2：多页OCR文字识别
       console.log('\n📝 步骤2/4: 多页文字识别...');
-      await this.detectTextFromPages(pdfPath, startPage, endPage, templateData);
+      await this.awaitSession(this.detectTextFromPages(pdfPath, startPage, endPage, templateData), taskSession);
       
       // 步骤3：多页焊点识别
       console.log('\n🔥 步骤3/5: 多页焊点识别...');
-      await this.detectWeldsFromPages(startPage, endPage, enableOCRFilter, weldRecognitionArea);
+      await this.awaitSession(this.detectWeldsFromPages(startPage, endPage, enableOCRFilter, weldRecognitionArea), taskSession);
       // 步骤4：多页管道识别（区分主管/支管，用于智能编号）
       console.log('\n🔗 步骤4/5: 多页管道识别...');
-      await this.detectPipelinesFromPages(startPage, endPage);
+      await this.awaitSession(this.detectPipelinesFromPages(startPage, endPage), taskSession);
       
       // 步骤5：生成编号
       console.log('\n🔢 步骤5/5: 生成焊点编号...');
@@ -3011,6 +3081,8 @@ class MultiPageBatchService {
       };
       
     } catch (error) {
+        this.assertSession(taskSession);
+        if (error.code === 'RECOGNITION_CACHE_READ') throw error;
       console.error('❌ 多页批量处理失败:', error);
       this.updateStep('error');
       return {
@@ -3019,7 +3091,12 @@ class MultiPageBatchService {
       };
       
     } finally {
-      this.isProcessing = false;
+      if (taskSession === this.session) {
+        this.isProcessing = false;
+        this.releaseTransientRecognitionCaches();
+        this.pagePipelineCache.clear();
+        this.vectorPages.clearResident();
+      }
     }
   }
 
@@ -3032,7 +3109,7 @@ class MultiPageBatchService {
       stats.push({
         pageNum,
         vectorCount: this.vectorPages.known.get(Number(pageNum)) || (this.pageVectors[pageNum] || []).length,
-        textCount: (this.pageTextDetections[pageNum]?.detections || []).length,
+        textCount: this.pageTextDetections[pageNum]?.detectionCount ?? (this.pageTextDetections[pageNum]?.detections || []).length,
         weldCount: (this.pageWelds[pageNum] || []).length,
         specialWeldNotices: this.pageSpecialWeldNotices[pageNum] || [],
         pipelineNumber: this.pageTextDetections[pageNum]?.pipelineNumber || '',
@@ -3054,6 +3131,7 @@ class MultiPageBatchService {
    * @returns {Array} - 标注对象数组
    */
   async convertWeldsToAnnotationsFromCache(scale, rule = null, strategy = null, arrows = null, context = null) {
+    const taskSession = this.session;
     const grouped = new Map();
     (this.allWelds || []).forEach(weld => {
       const page = Number(weld.pageNum); if (!grouped.has(page)) grouped.set(page, []);
@@ -3063,11 +3141,14 @@ class MultiPageBatchService {
     for (const [page, welds] of Array.from(grouped).sort(([a], [b]) => a - b)) {
       const supplied = context?.pageVectors?.[page];
       const vectors = Array.isArray(supplied) ? supplied : this.vectorPages.known.has(page)
-        ? await this.getPageVectors(page) : [];
+        ? await this.awaitSession(this.getPageVectors(page), taskSession) : [];
       result.push(...this.convertWeldsToAnnotations(scale, rule, strategy, arrows, {
         ...context, welds, pageVectors: { [page]: vectors },
+        pageTextDetections: { [page]: Array.isArray(context?.pageTextDetections?.[page]?.detections)
+          ? context.pageTextDetections[page]
+          : await this.awaitSession(this.getTextResult(page), taskSession) || context?.pageTextDetections?.[page] },
       }));
-      await VectorExtractionUtils.yieldToMainThread();
+      await this.awaitSession(VectorExtractionUtils.yieldToMainThread(), taskSession);
     }
     return result;
   }

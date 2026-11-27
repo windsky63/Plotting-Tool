@@ -126,6 +126,30 @@ test('rendering choice is next to Canvas performance in auxiliary tools and send
   cleanup();
 });
 
+test.each([['ultra', '超清'], ['native', '原生']])('Canvas selector sends %s mode', async (mode, label) => {
+  const onCanvasPerformanceModeChange = jest.fn();
+  const { container, cleanup } = renderToolbar({ onCanvasPerformanceModeChange });
+  act(() => findButtonByText(container, '辅助工具').click());
+  const select = container.querySelector('[aria-label="Canvas性能档位"]').closest('.ant-select');
+  await act(async () => select.querySelector('.ant-select-selector')
+    .dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+  const option = [...document.querySelectorAll('.ant-select-item-option')]
+    .find(item => item.textContent.includes(label));
+  expect(option).toBeDefined();
+  act(() => option.click());
+  expect(onCanvasPerformanceModeChange).toHaveBeenCalledWith(mode, expect.anything());
+  cleanup();
+});
+
+test.each([null, { x: 0.1, y: 0.2, width: 0.3, height: 0.4 }])(
+  'recognition requires a material table even when a template is configured: %j', templateMaterialArea => {
+    const { container, cleanup } = renderToolbar({ pdfFile: {}, templateUploaded: true, templateMaterialArea });
+    act(() => findButtonByText(container, '辅助工具').click());
+    expect(findButtonByText(container, '开始识别').disabled).toBe(!templateMaterialArea);
+    cleanup();
+  }
+);
+
 test.each(['circle', 'split-circle', 'pipe-tag'])('%s annotation settings fit the toolbar control height', annotationBorderShape => {
   const { container, cleanup } = renderToolbar({ annotationMode: true, annotationBorderShape });
   const group = container.querySelector('[aria-label="标注样式设置"]');

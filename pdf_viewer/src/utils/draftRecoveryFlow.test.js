@@ -1,11 +1,12 @@
-import fs from 'fs';
-import path from 'path';
-import {parse} from '@babel/parser';
+import { readWorkspaceAppAst } from '../testUtils/workspaceAppSource';
+
+
+
 import generate from '@babel/generator';
 import {transformSync} from '@babel/core';
 import {createDraftSaveHealth, getDraftSaveHealth} from './draftSaveHealth';
 
-const ast = parse(fs.readFileSync(path.join(__dirname, '../App.js'), 'utf8'), {sourceType: 'module', plugins: ['jsx']});
+const ast = readWorkspaceAppAst();
 const app = ast.program.body.find(node => node.type === 'FunctionDeclaration' && node.id.name === 'AppContent');
 const declarations = app.body.body.flatMap(node => node.type === 'VariableDeclaration' ? node.declarations : []);
 const callback = name => declarations.find(node => node.id.name === name).init.arguments[0];

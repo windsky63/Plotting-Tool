@@ -1,5 +1,6 @@
+import Tooltip from './ControlTooltip';
 import React, { useState, useEffect } from 'react';
-import { Tree, Spin, Empty, Card, message, Button, Space, Tooltip } from 'antd';
+import { Tree, Spin, Empty, Card, message, Button, Space} from 'antd';
 import { BookOutlined, FileTextOutlined, ExpandOutlined, ShrinkOutlined } from '@ant-design/icons';
 import styled from 'styled-components';
 import { isElectron } from '../utils/platformDetect';

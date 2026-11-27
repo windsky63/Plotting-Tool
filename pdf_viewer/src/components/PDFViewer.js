@@ -1,8 +1,10 @@
+import CachedPdfCanvasPage from './pdf/CachedPdfCanvasPage';
+import { summarizeBatchText } from '../utils/batchTextStore';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import PageCacheStatus from './PageCacheStatus';
 import { pdfjs } from 'react-pdf';
-import {OnDemandPdfDocument as Document, OnDemandPdfPage as Page} from './pdf/OnDemandPdfDocument';
+import {OnDemandPdfDocument as Document} from './pdf/OnDemandPdfDocument';
 import {useWeldAdjustmentToolbarState} from './pdf/useWeldAdjustmentToolbarState';
 import { Spin, Alert, Empty, message, Modal, Input, Button, Table, Drawer, Select, Space, InputNumber, Progress } from 'antd';
 import {
@@ -13,7 +15,6 @@ import {
   LoadingContainer,
   EmptyContainer,
   MaterialInputContainer,
-  SmoothLoader,
   PageSkeleton,
   FadeInPage,
   MaterialInputTitle,
@@ -154,49 +155,7 @@ const pdfWorkerUrl = `${process.env.PUBLIC_URL || ''}/${PDFJS_WORKER_FILE}`;
 configurePdfJsRuntime(pdfjs, pdfWorkerUrl);
 VectorExtractionUtils.configurePdfJs(pdfjs);
 
-// Keep the expensive PDF Canvas independent from annotation/sidebar state.
-// Fresh callback props previously allowed react-pdf to redraw cached pages.
-const CachedPdfCanvasPage = React.memo(({
-  pageNumber,
-  renderScale,
-  devicePixelRatio,
-  onLoadSuccess,
-  onRenderSuccess,
-  onRenderError
-}) => {
-  const canvasRef = useRef(null);
-  const handleRenderSuccess = useCallback(
-    () => {
-      if (canvasRef.current) canvasRef.current.dataset.pdfSnapshotScale = String(renderScale / 2);
-      onRenderSuccess(pageNumber, renderScale / 2);
-    },
-    [onRenderSuccess, pageNumber, renderScale]
-  );
-  const handleRenderError = useCallback(
-    error => onRenderError(error, pageNumber),
-    [onRenderError, pageNumber]
-  );
-  return (
-    <Page
-      canvasRef={canvasRef}
-      pageNumber={pageNumber}
-      scale={renderScale}
-      devicePixelRatio={devicePixelRatio}
-      onLoadSuccess={onLoadSuccess}
-      onRenderSuccess={handleRenderSuccess}
-      onRenderError={handleRenderError}
-      renderTextLayer={false}
-      renderAnnotationLayer={false}
-      loading={(
-        <SmoothLoader>
-          <Spin size="large" tip="页面加载中..." />
-        </SmoothLoader>
-      )}
-    />
-  );
-});
 
-CachedPdfCanvasPage.displayName = 'CachedPdfCanvasPage';
 
 
 // 样式组件已移动到 ./pdf/styles/PDFViewerStyles.js
@@ -1453,6 +1412,35 @@ const PDFViewer = ({
   // 文字识别状态（用于焊点过滤）
   const [textDetecting, setTextDetecting] = useState(false);
   const [textDetections, setTextDetections] = useState({})  // {pageNum: {detections, page_info}}
+  const textDocumentRef = useRef(file);
+  useEffect(() => {
+    if (textDocumentRef.current !== file) {
+      textDocumentRef.current = file;
+      setTextDetections({});
+      return;
+    }
+    let cancelled = false;
+    const session = multiPageBatchService.session;
+    const archived = {};
+    Object.entries(textDetections).forEach(([page, data]) => {
+      if (Number(page) !== Number(currentPage) && Array.isArray(data?.detections)) {
+        multiPageBatchService.storeTextResult(page, data);
+        archived[page] = summarizeBatchText(data);
+      }
+    });
+    if (Object.keys(archived).length) setTextDetections(previous => ({ ...previous, ...archived }));
+    const current = textDetections[currentPage];
+    if (current?.hasFullText && !Array.isArray(current.detections)) {
+      multiPageBatchService.getTextResult(currentPage).then(data => {
+        if (!cancelled && session === multiPageBatchService.session && data) {
+          setTextDetections(previous => ({ ...previous, [currentPage]: data }));
+        }
+      }).catch(error => {
+        if (!cancelled && session === multiPageBatchService.session) message.error(`文字结果恢复失败：${error.message}`);
+      });
+    }
+    return () => { cancelled = true; };
+  }, [file, currentPage, textDetections]);
   
   // 用于存储第一个页面的 VectorVisualizer ref（用于获取 RuleManager）
   const firstPageVisualizerRef = useRef(null);
@@ -5131,7 +5119,9 @@ const PDFViewer = ({
     if (hasAnyArea) {
       setTemplateUploaded(true);
       window.dispatchEvent(new CustomEvent('template-updated', { detail: template }));
+      return template;
     }
+    return null;
   }, [
     currentPage,
     globalOcrRegion,
@@ -7955,29 +7945,33 @@ const PDFViewer = ({
             message.error('模板导入失败');
           }
           break;
-        case 'startOCR':
+        case 'startOCR': {
           if (!file) {
             message.warning('请先加载PDF文件');
             return;
           }
-          
-          // 检查是否已导入模板（通过检查材料表区域是否存在）
-          if (!globalOcrRegion) {
-            message.warning('请先导入模板配置后再进行批量识别');
+          const template = publishCurrentTemplate();
+          if (!template) {
+            message.warning('请先导入识别模板，或绘制材料表区域');
             return;
           }
-          
-          // 触发批量OCR识别事件，模板数据由App.js统一管理
-          window.dispatchEvent(new CustomEvent('start-batch-ocr', { 
-            detail: { engine: engine || 'paddleocr', pages: event.detail?.pages || null }
+          if (!template.materialArea) {
+            message.warning('识别模板缺少材料表区域，请先绘制材料表区域');
+            return;
+          }
+          window.dispatchEvent(new CustomEvent('start-batch-ocr', {
+            detail: { template, engine: engine || 'paddleocr', pages: event.detail?.pages || null }
           }));
           break;
+        }
       }
     };
 
     window.addEventListener('ocr-action', handleOcrAction);
     return () => window.removeEventListener('ocr-action', handleOcrAction);
   }, [
+    file,
+    publishCurrentTemplate,
     globalOcrRegion,
     globalSplitLines,
     globalPipelineArea,
@@ -8752,7 +8746,14 @@ const PDFViewer = ({
 
 
   // 🆕 处理全局高亮标注
-  const handleGlobalHighlightedAnnotations = useCallback(() => {
+  const globalHighlightedTaskRef = useRef(null);
+  const handleGlobalHighlightedAnnotations = useCallback(async () => {
+    const scope = recognitionCache?.scope;
+    const taskKey = scope || file;
+    if (globalHighlightedTaskRef.current === taskKey) return;
+    globalHighlightedTaskRef.current = taskKey;
+    const revisions = new Map(recognitionCache?.revisions);
+    try {
     console.log('🖱️ [PDFViewer] handleGlobalHighlightedAnnotations 被调用');
     // 使用 selectedDetectionIndices (通过 props 或 context 获取)
     // 这里我们从 ocrState 中获取，因为上下文已经在组件中解构
@@ -8774,13 +8775,15 @@ const PDFViewer = ({
     let globalCount = 0;
     
     // 遍历所有页面的选中项
-    Object.entries(allSelectedIndices).forEach(([page, indices]) => {
+    for (const [page, indices] of Object.entries(allSelectedIndices)) {
       const pageNum = parseInt(page, 10);
-      if (indices.size === 0) return;
+      if (indices.size === 0) continue;
       
       // 获取该页面的检测数据（优先从缓存获取）
-      const pageData = getPageRecognitionData(pageNum);
-      if (!pageData || !pageData.detections) return;
+      const pageData = recognitionCache
+        ? await recognitionCache.readFullPage(pageNum, { scope })
+        : getPageRecognitionData(pageNum);
+      if (!pageData || !pageData.detections) throw new Error(`第 ${pageNum} 页完整识别结果不可用`);
       
       // 获取选中项
       const selectedDetections = pageData.detections.filter((_, index) => indices.has(index));
@@ -8820,8 +8823,12 @@ const PDFViewer = ({
       });
       
       globalAnnotations = [...globalAnnotations, ...pageAnnotations];
-    });
+    }
     
+    if (scope !== recognitionCache?.scope) throw new Error('落图期间文档已切换，请重试');
+    if (recognitionCache && Object.keys(allSelectedIndices).some(page => (
+      revisions.get(String(page)) !== recognitionCache.revisions.get(String(page))
+    ))) throw new Error('落图期间识别结果已改变，请重试');
     if (globalAnnotations.length > 0) {
       console.log(`🌍 [PDFViewer] 执行全局高亮标注，共 ${globalAnnotations.length} 项`);
       onBatchAddScaffoldAnnotations(globalAnnotations, 'global'); // 传递特殊标记 'global'
@@ -8836,7 +8843,12 @@ const PDFViewer = ({
     } else {
       message.info('没有选中的高亮框');
     }
-  }, [onBatchAddScaffoldAnnotations, ocrState.selectedDetectionIndices, pageRecognitionData, setOcrState]);
+      } catch (error) {
+      message.error(`跨页选中落图未完成：${error.message}`);
+    } finally {
+      if (globalHighlightedTaskRef.current === taskKey) globalHighlightedTaskRef.current = null;
+    }
+  }, [onBatchAddScaffoldAnnotations, ocrState.selectedDetectionIndices, pageRecognitionData, setOcrState, recognitionCache, getPageRecognitionData, file]);
 
   // 监听来自Toolbar的全局标注事件
   useEffect(() => {
@@ -9303,11 +9315,20 @@ const PDFViewer = ({
   }, []);
 
   // 处理多页批量处理 - 文字识别完成
-  const handleTextsDetected = useCallback((texts) => {
+  const handleTextsDetected = useCallback(async (texts) => {
     console.log('📝 多页文字识别完成:', texts);
     // 可以选择性地更新到 textDetections 状态
     setTextDetections(prev => ({ ...prev, ...texts }));
-    onPageTextDetectionsChange?.(texts);
+    const session = multiPageBatchService.session;
+    try {
+      for (const page of Object.keys(texts || {})) {
+        const data = await multiPageBatchService.getTextResult(page);
+        multiPageBatchService.assertSession(session);
+        if (data) onPageTextDetectionsChange?.({ [page]: data });
+      }
+    } catch (error) {
+      if (session === multiPageBatchService.session) message.error(`识别结果同步失败：${error.message}`);
+    }
   }, [onPageTextDetectionsChange]);
 
   // 处理多页批量处理 - 焊点识别完成

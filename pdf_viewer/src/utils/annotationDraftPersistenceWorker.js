@@ -1,8 +1,10 @@
 import { saveLatestAnnotationDraft } from './annotationDraftStore';
 import { getAnnotationDraftUserKey, saveCloudAnnotationDraft } from './annotationCloudDraftStore';
 import { prepareDraftPageTransfer } from './draftPageTransfer';
+import { withDeadline } from './promiseDeadline';
 
 const LOCAL_TIMEOUT_MS = 15000;
+const LOCAL_FALLBACK_TIMEOUT_MS = 180000;
 const CLOUD_TIMEOUT_MS = 20000;
 
 let worker = null;
@@ -117,7 +119,7 @@ export const saveLocalAnnotationDraftOffMainThread = draft => {
   const transferVersion = ++localTransferVersion;
   const transfer = prepareDraftPageTransfer(draft, localTransfer);
   const active = getWorker();
-  if (!active) return saveLatestAnnotationDraft(draft);
+  if (!active) return withDeadline(saveLatestAnnotationDraft(draft), LOCAL_FALLBACK_TIMEOUT_MS, '本机草稿保存超时');
   const save = async () => {
     let result = await postWorkerRequest('save-local', transfer.payload, {}, LOCAL_TIMEOUT_MS);
     if (result?.needsPages?.length) {

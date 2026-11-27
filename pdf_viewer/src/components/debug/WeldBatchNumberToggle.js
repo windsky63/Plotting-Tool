@@ -1,5 +1,6 @@
+import Tooltip from '../ControlTooltip';
 import React from 'react';
-import { Button, Tooltip, Slider } from 'antd';
+import { Button, Slider } from 'antd';
 import { NumberOutlined, ThunderboltOutlined } from '@ant-design/icons';
 
 export const WeldBatchNumberToggle = ({ 
