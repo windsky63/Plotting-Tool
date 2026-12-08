@@ -3,6 +3,7 @@ import * as PDFLib from 'pdf-lib';
 import fs from 'fs';
 import path from 'path';
 import vm from 'vm';
+import { calculateAnnotationDimensions } from './annotationDimensions';
 import { createCanvas } from '@napi-rs/canvas';
 import { getPdfExportGeometry } from './pdfExportGeometry';
 import { getFixedA3TenMmFrameSize, isFixedA3TenMmShape } from './pageAnnotationScale';
@@ -22,10 +23,11 @@ async function render(unit, angle, coordinates, hasLeaderLine = false) {
   page.setRotation(PDFLib.degrees(angle));
   const context = {
     document: { createElement: () => createCanvas(1, 1) },
+    createAnnotationCanvas: () => createCanvas(1, 1),
     window: { PDFLib }, pages: [page], pageIndex: 0,
     pageAnnotations: [{ text: 'W18', borderShape: 'circle', fontSize: 34,
       color: '#FF0000', hasLeaderLine, ...coordinates }],
-    getPdfExportGeometry, getFixedA3TenMmFrameSize, isFixedA3TenMmShape,
+    getPdfExportGeometry, getFixedA3TenMmFrameSize, isFixedA3TenMmShape, calculateAnnotationDimensions,
     getAnnotationFrameSize: a => a?.frameSize || 56.7, annotationFrameSize: 56.7,
     calculateConnectionPoint: a => ({ connectionX: a.endX, connectionY: a.endY }),
   };

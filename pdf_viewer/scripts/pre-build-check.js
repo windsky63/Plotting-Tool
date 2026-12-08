@@ -21,8 +21,6 @@ const requiredItems = [
   { path: 'app.ico', type: 'file', critical: true, desc: '应用图标' },
   { path: 'public/electron.js', type: 'file', critical: true, desc: 'Electron主进程' },
   { path: 'public/preload.js', type: 'file', critical: true, desc: 'Preload脚本(public)' },
-  { path: 'preload.js', type: 'file', critical: true, desc: 'Preload脚本(根目录)' },
-  { path: 'main.js', type: 'file', critical: true, desc: '主进程入口' },
   { path: 'public/app-config.json', type: 'file', critical: true, desc: '应用配置' },
   { path: 'public/electron-is-dev.js', type: 'file', critical: true, desc: '开发环境检测' },
   { path: 'src/App.js', type: 'file', critical: true, desc: 'React主组件' },

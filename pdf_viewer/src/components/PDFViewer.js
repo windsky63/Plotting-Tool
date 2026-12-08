@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom';
 import PageCacheStatus from './PageCacheStatus';
 import { pdfjs } from 'react-pdf';
-import {OnDemandPdfDocument as Document} from './pdf/OnDemandPdfDocument';
+import {OnDemandPdfDocument as Document, OnDemandPdfPage as Page} from './pdf/OnDemandPdfDocument';
 import {useWeldAdjustmentToolbarState} from './pdf/useWeldAdjustmentToolbarState';
 import { Spin, Alert, Empty, message, Modal, Input, Button, Table, Drawer, Select, Space, InputNumber, Progress } from 'antd';
 import {
@@ -12047,6 +12047,7 @@ const PDFViewer = ({
 
       <Document
         key={singlePageSnapshotDocumentKey}
+        direct={liveCanvasMode && typeof Blob !== 'undefined' && file instanceof Blob}
         enabled={serverPageCacheMode && imageFirstPdfMode && typeof Blob !== 'undefined' && file instanceof Blob}
         knownPageCount={remotePageCacheStateMatchesScope ? remotePageCacheState.total : 0}
         eager={viewMode !== 'single' || Boolean(window.electronPrintMode)}

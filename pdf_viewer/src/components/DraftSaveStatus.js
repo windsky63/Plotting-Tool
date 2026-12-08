@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState, useSyncExternalStore} from 'react';
 import {Button, Modal, message} from 'antd';
 import styled from 'styled-components';
+import TestVersionNotice from './TestVersionNotice';
 import {getDraftSaveHealth} from '../utils/draftSaveHealth';
 
 const Container = styled.div`
@@ -94,6 +95,7 @@ export default function DraftSaveStatus({store, hasDocument = true, onRetry, onE
           <span className={channelClass('cloud', health.cloudCurrent)}>{cloudText}{hasDocument && state.cloud.saving && state.cloud.error ? ' · 正在重试' : ''}</span>
           <div ref={pageCacheContainerRef} data-page-cache-status-host style={{display: 'contents'}} />
         </div>
+        <TestVersionNotice />
         <div className="draft-status-actions">
           <Button onClick={() => setDetails(true)}>保存详情</Button>
           <Button onClick={onRecover}>恢复草稿</Button>

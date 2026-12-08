@@ -38,8 +38,6 @@
       "public/preload.js",
       "public/electron-is-dev.js",
       "public/app-config.json",
-      "preload.js",
-      "main.js",
       "app.ico",
       "node_modules/**/*"
     ],
@@ -113,6 +111,7 @@
     "@emotion/react": "^11.14.0",
     "@emotion/styled": "^11.14.1",
     "@mui/material": "^7.3.6",
+    "@pdf-lib/fontkit": "^1.1.1",
     "antd": "^5.28.0",
     "html2canvas": "^1.4.1",
     "jspdf": "^3.0.1",

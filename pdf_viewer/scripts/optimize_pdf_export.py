@@ -25,6 +25,27 @@ def page_signature(page):
             page.get_text(), pix.width, pix.height, digest)
 
 
+def has_digital_signature(doc):
+    # SigFlags=1 only declares signature fields, including empty ones.
+    for page in doc:
+        for widget in page.widgets() or []:
+            if widget.field_type == fitz.PDF_WIDGET_TYPE_SIGNATURE and widget.is_signed:
+                return True
+    # Also protect signature dictionaries without a visible page widget.
+    for xref in range(1, doc.xref_length()):
+        try:
+            if (doc.xref_get_key(xref, 'Type') == ('name', '/Sig') and
+                    doc.xref_get_key(xref, 'ByteRange')[0] == 'array'):
+                return True
+        except Exception as error:
+            # pdf-lib deletes removed signature fields, leaving unused object
+            # numbers. MuPDF raises when querying these normal xref holes.
+            # Do not hide any other parsing or signature inspection failure.
+            if f'cannot find object in xref ({xref} 0 R)' not in str(error):
+                raise
+    return False
+
+
 def optimize(source, target):
     with open(source, 'rb') as stream:
         stream.seek(0, 2)
@@ -32,7 +53,7 @@ def optimize(source, target):
         stream.seek(max(0, size - 65536))
         identities = re.findall(rb'%LUOTU_DRAFT_IDENTITY_V1:[^\r\n]+', stream.read())
     with fitz.open(source) as doc:
-        if doc.is_encrypted or doc.get_sigflags() > 0:
+        if doc.is_encrypted or has_digital_signature(doc):
             raise ValueError('Encrypted or signed PDF: preserve original export')
         original_attachments = attachments(doc)
         annotation_names = [item[0] for item in original_attachments if item[0] == 'annotations.json']

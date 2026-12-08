@@ -1,3 +1,4 @@
+import { downloadBlob } from '../utils/downloadBlob';
 /**
  * 文件操作适配器
  * 根据运行环境自动选择 Electron API 或 Web API
@@ -17,7 +18,7 @@ class FileAdapter {
    * Electron: 使用原生文件对话框
    * Web（现代浏览器）: 使用 showOpenFilePicker 获取可写文件句柄
    * Web（降级）: 使用 <input type="file">
-   * @returns {Promise<{file: File|string, fileName: string, filePath: string, arrayBuffer: ArrayBuffer}>}
+   * @returns {Promise<{file: File|string, fileName: string, filePath: string, arrayBuffer: ArrayBuffer|null}>}
    */
   async openPDF() {
     if (isElectron() && hasElectronAPI('openFile')) {
@@ -48,12 +49,13 @@ class FileAdapter {
           });
           this.fileHandle = handle; // 保存句柄，保存时直接写回
           const file = await handle.getFile();
-          const arrayBuffer = await file.arrayBuffer();
+          // Keep the File/handle, not another complete buffer while the user
+          // chooses a project. Viewing/export read the same File when needed.
           return {
             file: file,
             fileName: file.name,
             filePath: `web:${file.name}`,
-            arrayBuffer: arrayBuffer
+            arrayBuffer: null
           };
         } catch (err) {
           if (err.name === 'AbortError') {
@@ -80,12 +82,11 @@ class FileAdapter {
           }
           
           try {
-            const arrayBuffer = await file.arrayBuffer();
             resolve({
               file: file,
               fileName: file.name,
               filePath: `blob:${file.name}`,
-              arrayBuffer: arrayBuffer
+              arrayBuffer: null
             });
           } catch (error) {
             reject(error);
@@ -190,15 +191,7 @@ class FileAdapter {
         }
         
         // 最终降级：传统下载方式
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = defaultFileName;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        
-        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        downloadBlob(blob, defaultFileName);
         
         return {
           success: true,
@@ -288,7 +281,7 @@ class FileAdapter {
   /**
    * 拖放文件处理
    * @param {DragEvent} event - 拖放事件
-   * @returns {Promise<{file: File, fileName: string, arrayBuffer: ArrayBuffer}>}
+   * @returns {Promise<{file: File, fileName: string, arrayBuffer: null}>}
    */
   async handleFileDrop(event) {
     event.preventDefault();
@@ -304,8 +297,6 @@ class FileAdapter {
       throw new Error('请选择 PDF 文件');
     }
 
-    const arrayBuffer = await file.arrayBuffer();
-
     // 拖放方式无法获取写权限句柄，清除以确保保存时走下载路径
     this.fileHandle = null;
 
@@ -313,7 +304,7 @@ class FileAdapter {
       file: file,
       fileName: file.name,
       filePath: `blob:${file.name}`,
-      arrayBuffer: arrayBuffer
+      arrayBuffer: null
     };
   }
 }

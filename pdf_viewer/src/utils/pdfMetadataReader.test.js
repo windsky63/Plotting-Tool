@@ -3,6 +3,7 @@ import * as pdfLib from 'pdf-lib';
 import {createPdfMetadataWorker} from '../workers/createPdfMetadataWorker';
 import {readPdfMetadata, cancelPdfMetadataRead} from './pdfMetadataReader';
 import {parsePdfMetadataPayload} from './pdfMetadataPayload';
+import {inspectPdfImageOptimization} from './pdfImageOptimizationHint';
 
 jest.mock('../workers/createPdfMetadataWorker', () => ({createPdfMetadataWorker: jest.fn()}));
 global.TextEncoder = TextEncoder; global.TextDecoder = TextDecoder;
@@ -74,4 +75,46 @@ test('the original parser remains available when browser workers are unavailable
   const previousLib = window.PDFLib; window.PDFLib = pdfLib;
   try {expect((await readPdfMetadata(file)).annotationData.annotations[0].id).toBe('fallback');}
   finally {window.PDFLib = previousLib;}
+});
+
+async function repeatedImageDocument({shared = false, differentPixels = false, differentParams = false} = {}) {
+  const doc = await pdfLib.PDFDocument.create();
+  let sharedRef;
+  for (let index = 0; index < 6; index++) {
+    const bytes = new Uint8Array(1024 * 1024);
+    // This byte is outside the sample positions: only exact equality catches it.
+    if (differentPixels) bytes[11] = index;
+    const stream = doc.context.stream(bytes, {Type: 'XObject', Subtype: 'Image', Width: 1024,
+      Height: 1024, ColorSpace: 'DeviceGray', BitsPerComponent: 8,
+      ...(differentParams ? {Interpolate: index % 2 === 0} : {})});
+    const ref = shared && sharedRef ? sharedRef : doc.context.register(stream);
+    sharedRef = ref;
+    doc.addPage().node.set(pdfLib.PDFName.of('Resources'), doc.context.obj({XObject: {Image: ref}}));
+  }
+  return doc;
+}
+test('significant duplicate image streams produce a compact import hint', async () => {
+  const doc = await repeatedImageDocument();
+  expect(await inspectPdfImageOptimization(doc, pdfLib, 7 * 1024 * 1024)).toEqual({
+    duplicateImages: 5, duplicateBytes: 5 * 1024 * 1024, imageObjects: 6,
+  });
+});
+test('shared image references and distinct pixels do not recommend rewriting', async () => {
+  for (const options of [{shared: true}, {differentPixels: true}]) {
+    const doc = await repeatedImageDocument(options);
+    expect(await inspectPdfImageOptimization(doc, pdfLib, 7 * 1024 * 1024)).toBeNull();
+  }
+});
+test('image parameters and small potential savings prevent a misleading hint', async () => {
+  const doc = await repeatedImageDocument({differentParams: true});
+  expect(await inspectPdfImageOptimization(doc, pdfLib, 100 * 1024 * 1024)).toBeNull();
+  const plain = await repeatedImageDocument();
+  // Identical bytes with differing dictionaries form separate groups.
+  expect((await inspectPdfImageOptimization(doc, pdfLib, 7 * 1024 * 1024)).duplicateImages).toBe(4);
+  expect((await inspectPdfImageOptimization(plain, pdfLib, 7 * 1024 * 1024)).duplicateImages).toBe(5);
+});
+test('signed documents never recommend export optimization', async () => {
+  const doc = await repeatedImageDocument();
+  doc.context.register(doc.context.obj({FT: 'Sig'}));
+  expect(await inspectPdfImageOptimization(doc, pdfLib, 7 * 1024 * 1024)).toBeNull();
 });

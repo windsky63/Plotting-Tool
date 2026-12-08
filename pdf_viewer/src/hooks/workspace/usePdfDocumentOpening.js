@@ -1,10 +1,10 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { Modal, message } from "antd";
 import { cancelPdfMetadataRead, readPdfMetadata } from "../../utils/pdfMetadataReader";
 import { releaseIdleDraftWorker } from "../../utils/annotationDraftPersistenceWorker";
 import { normalizeTextRectangleAnnotations } from "../../utils/textRectangleFrame";
 import { isElectron } from "../../utils/platformDetect";
-import { validateRecoveryDraft } from "../../utils/draftRecovery";
+import { draftTime, validateRecoveryDraft } from "../../utils/draftRecovery";
 import { loadCloudAnnotationDraft, getAnnotationDraftUserKey } from "../../utils/annotationCloudDraftStore";
 import { isSamePdfDraftFile, loadLatestAnnotationDraft, buildPdfDraftFileInfo } from "../../utils/annotationDraftStore";
 import { fileAdapter } from "../../adapters/fileAdapter";
@@ -57,6 +57,36 @@ export default function usePdfDocumentOpening({
     startupDraftPromptShownRef,
     latestAnnotationDraftRef,
   } = draftPersistence;
+  const optimizationNoticeRef = useRef(null);
+  useEffect(() => () => {
+    optimizationNoticeRef.current?.controller.abort();
+    optimizationNoticeRef.current?.dialog?.destroy();
+    optimizationNoticeRef.current = null;
+  }, [pdfFile]);
+  const suggestPdfOptimization = useCallback(async (hint, isCurrent) => {
+    // Export optimization is currently a browser-only service. Never suggest
+    // this path when it is unavailable or metadata recovery failed.
+    if (!hint || isElectron() || !isCurrent()) return;
+    optimizationNoticeRef.current?.controller.abort();
+    optimizationNoticeRef.current?.dialog?.destroy();
+    const notice = {controller: new AbortController(), dialog: null};
+    optimizationNoticeRef.current = notice;
+    const timer = setTimeout(() => notice.controller.abort(), 5000);
+    try {
+      const response = await fetch('/api/pdf-export/optimize/status', {signal: notice.controller.signal});
+      if (!response.ok) return;
+      const health = await response.json();
+      if (!health.available || health.busy || notice.controller.signal.aborted || !isCurrent()) return;
+      notice.dialog = Modal.info({
+        title: '当前图纸可优化，提升加载和翻页速度',
+        content: '检测到图纸中存在重复图片。您可以通过“导出PDF”选择“仅导出可编辑版”，导出后重新打开该版本，以减少文件体积并改善加载和翻页速度。',
+        okText: '知道了',
+        centered: true,
+        maskClosable: true,
+      });
+    } catch { /* Optional advice must never interrupt opening a drawing. */ }
+    finally { clearTimeout(timer); }
+  }, []);
   const warnIfPdfEncrypted = useCallback(async (arrayBuffer, displayName = 'PDF文件') => {
     if (!arrayBuffer || !window.PDFLib?.PDFDocument) {
       return false;
@@ -269,6 +299,9 @@ export default function usePdfDocumentOpening({
 
     try {
       const payload = await readPdfMetadata(file, {useWorker: !isElectron()});
+      if (generation !== cloudAnnotationDraftGenerationRef.current || openingRequest !== pdfOpenRequestRef.current) return;
+      if (!payload.error) void suggestPdfOptimization(payload.optimizationHint,
+        () => generation === cloudAnnotationDraftGenerationRef.current && openingRequest === pdfOpenRequestRef.current);
       const {keywordString, hasImageAnnotations} = payload;
       let {annotationData, loadMethod} = payload;
       let loadedAnnotationResult = payload.error ? {error: payload.error} : null;
@@ -298,48 +331,29 @@ export default function usePdfDocumentOpening({
       
       // 处理加载到的标注数据
       if (annotationData && annotationData.version && annotationData.annotations) {
-                // Original PDF content remains visible when editable labels load.
-                if (hasImageAnnotations && annotationData.annotations.length > 0) {
-                  await new Promise((resolve) => {
-                    Modal.info({
-                      title: '原图内容将保留',
-                      content: '原图内容不会隐藏，已有标注可能与可编辑标注重叠。',
-                      okText: '继续加载',
-                      onOk: () => resolve(),
-                      onCancel: () => resolve(),
-                    });
-                  });
-                  
-                  // 预处理标注数据，确保所有标注都有 isUploaded 属性
-                  // ⚠️ 关键修改：从文件加载的标注，一律视为"已上传/旧数据" (isUploaded = true)
-                  // 这样可以确保"增量上传"只统计本次会话新添加的标注，符合用户的使用习惯
-                  const processedAnnotations = annotationData.annotations.map(ann => ({
-                    ...ann,
-                    isUploaded: true 
-                  }));
-                  loadedAnnotationResult = {
-                    source: loadMethod === 'attachment' ? 'PDF附件' : 'PDF元数据',
-                    annotations: processedAnnotations,
-                    updatedAt: annotationData.updatedAt || annotationData.savedAt || annotationData.serverSavedAt || annotationData.timestamp || null
-                  };
-                  
-                  applyLoadedAnnotations(processedAnnotations);
-                  message.success(`已加载 ${processedAnnotations.length} 个可编辑标注，原图内容保留。`);
-                } else {
-                  // 没有图像标注冲突，直接加载
-                  // ⚠️ 关键修改：从文件加载的标注，一律视为"已上传/旧数据" (isUploaded = true)
-                  const processedAnnotations = annotationData.annotations.map(ann => ({
-                    ...ann,
-                    isUploaded: true
-                  }));
-                  loadedAnnotationResult = {
-                    source: loadMethod === 'attachment' ? 'PDF附件' : 'PDF元数据',
-                    annotations: processedAnnotations,
-                    updatedAt: annotationData.updatedAt || annotationData.savedAt || annotationData.serverSavedAt || annotationData.timestamp || null
-                  };
-                  applyLoadedAnnotations(processedAnnotations);
-          message.success(`已加载 ${processedAnnotations.length} 个可编辑标注。`);
+        const keepsOriginal = hasImageAnnotations && annotationData.annotations.length > 0;
+        if (keepsOriginal) {
+          await new Promise((resolve) => {
+            Modal.info({
+              title: '原图内容将保留',
+              content: '原图内容不会隐藏，已有标注可能与可编辑标注重叠。',
+              okText: '继续加载',
+              onOk: () => resolve(),
+              onCancel: () => resolve(),
+            });
+          });
         }
+        const processedAnnotations = annotationData.annotations.map(ann => ({
+          ...ann,
+          isUploaded: true
+        }));
+        loadedAnnotationResult = {
+          source: loadMethod === 'attachment' ? 'PDF附件' : 'PDF元数据',
+          annotations: processedAnnotations,
+          updatedAt: annotationData.updatedAt || annotationData.savedAt || annotationData.serverSavedAt || annotationData.timestamp || null
+        };
+        applyLoadedAnnotations(processedAnnotations);
+        message.success(`已加载 ${processedAnnotations.length} 个可编辑标注${keepsOriginal ? '，原图内容保留' : ''}。`);
       } else if (keywordString && keywordString.includes('ANNOTATION_DATA:')) {
         // 有标记但无法读取数据
         console.log('📄 检测到标注标记但无法读取数据');
@@ -357,14 +371,10 @@ export default function usePdfDocumentOpening({
       clearLoadedAnnotations();
       return {error: error.message};
     }
-  }, []);
+  }, [suggestPdfOptimization]);
 
   // 性能优化：提前声明需要在键盘事件中使用的函数
-  const getDraftUpdatedTime = useCallback((draft) => {
-    const value = draft?.updatedAt || draft?.savedAt || draft?.serverSavedAt || null;
-    const time = value ? new Date(value).getTime() : 0;
-    return Number.isFinite(time) ? time : 0;
-  }, []);
+  const getDraftUpdatedTime = draftTime;
 
   const formatDraftTime = useCallback((draft) => {
     const time = getDraftUpdatedTime(draft);

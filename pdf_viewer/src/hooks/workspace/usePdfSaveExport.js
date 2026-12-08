@@ -1,3 +1,4 @@
+import { downloadBlob } from '../../utils/downloadBlob';
 import { useRef } from "react";
 import { message, Modal } from "antd";
 import { isElectron } from "../../utils/platformDetect";
@@ -179,8 +180,9 @@ export default function usePdfSaveExport({
 
 
   const handleExportPDF = async (requestedMode = 'both') => {
-    const exportMode = requestedMode === 'editable' ? 'editable' : 'both';
-    const includeAnnotatedVersion = exportMode === 'both';
+    const exportMode = ['editable', 'both', 'both-image'].includes(requestedMode) ? requestedMode : 'both';
+    const annotationRendering = exportMode === 'both-image' ? 'image' : 'vector';
+    const includeAnnotatedVersion = exportMode !== 'editable';
     if (window.__pdfExportInProgress) {
       message.info('PDF 正在导出，请等待当前任务完成');
       return;
@@ -190,7 +192,7 @@ export default function usePdfSaveExport({
       return;
     }
 
-    if (annotations.length === 0) {
+    if (annotations.length === 0 && includeAnnotatedVersion) {
       message.warning('没有标注数据可导出');
       return;
     }
@@ -198,6 +200,7 @@ export default function usePdfSaveExport({
     window.__pdfExportInProgress = true;
     window.__lastPdfExportSelection = {
       mode: exportMode,
+      annotationRendering,
       startedAt: new Date().toISOString(),
       sourceBytes: Number(pdfFile?.size || pdfArrayBuffer?.byteLength || 0),
       pages: Number(totalPages || 0),
@@ -250,17 +253,8 @@ export default function usePdfSaveExport({
       let editableBlob = new Blob([editablePdfBytes], { type: 'application/pdf' });
       
       // 下载可编辑版PDF
-      const editableLink = document.createElement('a');
-      const editableUrl = URL.createObjectURL(editableBlob);
-      editableLink.href = editableUrl;
-      editableLink.download = `${baseFileName}-可编辑版-${timestamp}.pdf`;
-      editableLink.click();
-      
-      // Wait for the browser to accept the download, then remove every strong
-      // reference before starting the much heavier annotated export.
+      downloadBlob(editableBlob, `${baseFileName}-可编辑版-${timestamp}.pdf`);
       await new Promise(resolve => setTimeout(resolve, 150));
-      setTimeout(() => URL.revokeObjectURL(editableUrl), 60000);
-      editableLink.remove();
       editablePdfBytes = null;
       editableBlob = null;
       await new Promise(resolve => setTimeout(resolve, 0));
@@ -288,7 +282,7 @@ export default function usePdfSaveExport({
       console.log('📄 开始生成标注版PDF...');
       
       const t3 = performance.now();
-      let annotatedOutput = await generateAnnotatedPDFBytes(true, false, exportReporter('annotated'), 'blob');
+      let annotatedOutput = await generateAnnotatedPDFBytes(true, false, exportReporter('annotated'), 'blob', annotationRendering);
       const t4 = performance.now();
       console.log(`✅ 标注版PDF生成完成，耗时: ${(t4 - t3).toFixed(2)}ms`);
       
@@ -297,19 +291,11 @@ export default function usePdfSaveExport({
       annotatedOutput = null;
       
       // 下载标注版PDF
-      const annotatedLink = document.createElement('a');
-      annotatedLink.href = URL.createObjectURL(annotatedBlob);
-      annotatedBlob = null;
-      annotatedLink.download = `${baseFileName}-标注版-${timestamp}.pdf`;
-      
-      // 延迟一下，避免两个下载同时触发
       publishPdfExportProgress({ percent: 99, status: '正在交给浏览器下载' });
       await new Promise(resolve => setTimeout(resolve, 100));
-      annotatedLink.click();
-      setTimeout(() => {
-        URL.revokeObjectURL(annotatedLink.href);
-        annotatedLink.remove();
-      }, 60000);
+      const renderingLabel = annotationRendering === 'image' ? '图片标注版' : '矢量标注版';
+      downloadBlob(annotatedBlob, `${baseFileName}-${renderingLabel}-${timestamp}.pdf`);
+      annotatedBlob = null;
       
       const t5 = performance.now();
       console.log(`🎉 所有PDF导出完成，总耗时: ${(t5 - t0).toFixed(2)}ms`);

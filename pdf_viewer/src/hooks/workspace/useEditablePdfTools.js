@@ -1,3 +1,4 @@
+import { downloadBlob } from '../../utils/downloadBlob';
 import { readPdfEditableAnnotations } from '../../utils/pdfAnnotationAttachments';
 import { replacePdfAnnotationAttachment } from '../../utils/replacePdfAnnotationAttachment';
 import { useCallback, useState } from 'react';
@@ -94,12 +95,8 @@ export default function useEditablePdfTools() {
       });
 
       const blob = new Blob([pdfBytes], { type: 'application/pdf' });
-      const link = document.createElement('a');
       const timestamp = new Date().toISOString().replace(/[:T]/g, '').slice(0, 14);
-      link.href = URL.createObjectURL(blob);
-      link.download = `合并可编辑版-${timestamp}.pdf`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 100);
+      downloadBlob(blob, `合并可编辑版-${timestamp}.pdf`);
 
       message.success({
         content: `合并完成：${editableMergeFiles.length} 个PDF，${pageOffset} 页，${mergedAnnotations.length} 个可编辑标注`,
@@ -157,11 +154,7 @@ export default function useEditablePdfTools() {
 
   const downloadEditablePdfBlob = useCallback((bytes, fileName) => {
     const blob = new Blob([bytes], { type: 'application/pdf' });
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    link.download = fileName;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 100);
+    downloadBlob(blob, fileName);
   }, []);
 
   const handleRunEditablePdfSplit = useCallback(async () => {

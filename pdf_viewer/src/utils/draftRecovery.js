@@ -71,6 +71,7 @@ export function appendPdfDraftIdentity(output, fileInfo, userKey, pageCount) {
 }
 
 export const draftTime = draft => {
-  const time = Date.parse(draft?.updatedAt || draft?.savedAt || draft?.serverSavedAt || draft?.timestamp || '');
+  const value = draft?.updatedAt || draft?.savedAt || draft?.serverSavedAt || draft?.timestamp || null;
+  const time = value ? new Date(value).getTime() : 0;
   return Number.isFinite(time) ? time : 0;
 };

@@ -1,8 +1,10 @@
-import { isFixedA3TenMmShape } from '../../utils/pageAnnotationScale';
+import { calculateAnnotationDimensions } from '../../utils/annotationDimensions';
+import { getFixedA3TenMmFrameSize, isFixedA3TenMmShape } from '../../utils/pageAnnotationScale';
 import { getAnnotationFrameSize } from '../../utils/textRectangleFrame';
-import { getSquareLeaderConnection } from '../../utils/squareLeaderConnection';
+import { calculateAnnotationConnectionPoint } from '../../utils/annotationConnectionPoint';
 import { getPdfExportGeometry } from '../../utils/pdfExportGeometry';
-import { getFixedA3TenMmFrameSize } from '../../utils/pageAnnotationScale';
+import { cropPdfAnnotationCanvas } from '../../utils/cropPdfAnnotationCanvas';
+import { createVectorAnnotationCanvas, loadVectorAnnotationFont } from '../../utils/vectorAnnotationCanvas';
 import { formatSplitCircleTopText } from '../../utils/splitCircleTextUtils';
 import { replacePdfAnnotationAttachment } from '../../utils/replacePdfAnnotationAttachment';
 import { savePdfWithTimeBudget } from '../../utils/pdfSerialization';
@@ -16,91 +18,12 @@ import { message } from 'antd';
 // Each factory captures the current render values, matching the original App callbacks.
 // Keep document ownership and draft refs with the caller; do not retain a singleton.
 export function createAnnotatedPdfExporter({ annotationFrameSize, pdfArrayBuffer, pdfFile, annotations, currentPdfDraftInfoRef }) {
-  const calculateAnnotationSize = (text, fontSize = 34, annotation = null) => { // 修改默认字体大小为34px
-    text = String(text || '');
-    const fixedA3Shape = isFixedA3TenMmShape(annotation?.borderShape);
-    const baseFrameSize = getAnnotationFrameSize(annotation, annotationFrameSize || 56.7);
-
-    // 计算文本的显示宽度（考虑中英文字符）
-    const getTextWidth = (text, fontSize) => {
-      // 中文字符宽度约为字号大小，英文字符约为字号的0.6倍
-      let width = 0;
-      for (let i = 0; i < text.length; i++) {
-        const char = text[i];
-        if (/[\u4e00-\u9fa5]/.test(char)) {
-          // 中文字符
-          width += fontSize;
-        } else {
-          // 英文字符和数字
-          width += fontSize * 0.6;
-        }
-      }
-      return width;
-    };
-
-    const textWidth = getTextWidth(text, fontSize);
-    const textHeight = fontSize;
-    const padding = 6; // 减小文本边距
-    
-    // 计算基于字体大小的基准尺寸（34px字体为基准，对角线约1cm）
-    const baseFontSize = 34;
-    const baseDiagonalLength = baseFrameSize; // 与PDFViewer保持一致，可自定义
-    // 固定标注框大小，不随字体大小而改变
-    const scaledDiagonalLength = baseDiagonalLength; // 固定为基准大小
-    
-    // 计算基于文本内容的最小尺寸需求（更保守的计算）
-    const textRequiredWidth = textWidth + padding * 2;
-    const textRequiredHeight = textHeight + padding * 2;
-    
-    // 只有当文本确实需要更大空间时才放大标注框
-    // 使用更保守的计算方式，避免短文本导致标注框突然变大
-    const textBasedRadius = Math.max(textRequiredWidth, textRequiredHeight) / 2;
-    const textBasedDiagonalLength = textBasedRadius * 2;
-    
-    // 固定标注框尺寸，当文本长度大于等于2个字符时保持固定大小
-     // 只有当文本长度小于2个字符且需要更大空间时才自适应放大
-     const finalDiagonalLength = !fixedA3Shape && (text.length < 2 && textBasedDiagonalLength > scaledDiagonalLength)
-       ? textBasedDiagonalLength 
-       : scaledDiagonalLength;
-    
-    // 对于所有形状，外接圆直径等于对角线长度
-    const circumscribedRadius = finalDiagonalLength / 2;
-    
-    // 圆形：半径就是外接圆半径
-    const circleRadius = circumscribedRadius;
-    
-    // 菱形：从中心到顶点的距离等于外接圆半径
-    const diamondRadius = circumscribedRadius;
-    
-    // 矩形：对角线长度等于finalDiagonalLength，所以半边长为对角线/2√2
-    const rectangleHalfSide = finalDiagonalLength / (2 * Math.sqrt(2));
-
-    // 长方形框：高度只随字号变化，宽度随实际文字长度自动扩展。
-    // 留白保持紧凑，接近图纸中 F4 / F18 一类人工标注的效果。
-    // 长方形框按实际文字宽度扩展；留出细小但足够的描边间距。
-    const textRectangleFrameScale = Math.max(0.35, baseFrameSize / 56.7);
-    const textRectangleWidth = Math.max(
-      textWidth + 2,
-      (textWidth + Math.max(2, fontSize * 0.18)) * textRectangleFrameScale
-    );
-    const textRectangleHeight = Math.max(
-      fontSize * 1.02,
-      fontSize * 1.1 * textRectangleFrameScale
-    );
-    
-    // 水平线长度：与对角线长度相等
-    const lineLength = finalDiagonalLength;
-    
-    return {
-      circleRadius,
-      diamondRadius,
-      rectangleHalfSide,
-      textRectangleWidth,
-      textRectangleHeight,
-      lineLength,
-      diagonalLength: finalDiagonalLength // 用于验证
-    };
-  };
+  const calculateAnnotationSize = (text, fontSize = 34, annotation = null) => (
+    calculateAnnotationDimensions(text, fontSize, {
+      baseFrameSize: getAnnotationFrameSize(annotation, annotationFrameSize || 56.7),
+      fixedA3Shape: isFixedA3TenMmShape(annotation?.borderShape)
+    })
+  );
 
   // 计算引导线与标注框的最佳连接点 (与PDFViewer.js保持一致)
   const getAnnotationTextWidth = (text, fontSize) => {
@@ -122,98 +45,11 @@ export function createAnnotatedPdfExporter({ annotationFrameSize, pdfArrayBuffer
     };
   };
 
-  const calculateConnectionPoint = (annotation, shapeType, shapeSize) => {
-    if (!annotation.hasLeaderLine) return null;
-    
-    const dx = annotation.endX - annotation.startX;
-    const dy = annotation.endY - annotation.startY;
-    const length = Math.sqrt(dx * dx + dy * dy);
-    
-    if (length === 0) return { connectionX: annotation.endX, connectionY: annotation.endY };
-    
-    const unitX = dx / length;
-    const unitY = dy / length;
-    
-    let connectionX, connectionY;
-    
-    switch (shapeType) {
-      case 'circle':
-      case 'split-circle':
-      case 'shop-weld': // 车间焊缝使用圆形的连接逻辑
-        connectionX = annotation.endX - unitX * shapeSize;
-        connectionY = annotation.endY - unitY * shapeSize;
-        break;
-        
-      case 'diamond':
-      case 'field-weld': // 现场焊缝使用菱形的连接逻辑
-        const vertices = [
-          { x: annotation.endX, y: annotation.endY - shapeSize },
-          { x: annotation.endX + shapeSize, y: annotation.endY },
-          { x: annotation.endX, y: annotation.endY + shapeSize },
-          { x: annotation.endX - shapeSize, y: annotation.endY }
-        ];
-        
-        let closestVertex = vertices[0];
-        let minDistance = Infinity;
-        
-        vertices.forEach(vertex => {
-          const distanceToStart = Math.sqrt(
-            Math.pow(vertex.x - annotation.startX, 2) + 
-            Math.pow(vertex.y - annotation.startY, 2)
-          );
-          if (distanceToStart < minDistance) {
-            minDistance = distanceToStart;
-            closestVertex = vertex;
-          }
-        });
-        
-        connectionX = closestVertex.x;
-        connectionY = closestVertex.y;
-        break;
-        
-      case 'rectangle':
-        ({ connectionX, connectionY } = getSquareLeaderConnection(annotation, shapeSize));
-        break;
-
-      case 'text-rectangle':
-      case 'pipe-tag': {
-        const tagWidth = shapeSize?.width || 120;
-        const tagHeight = shapeSize?.height || 28;
-        const angle = (Number(annotation.rotation) || 0) * Math.PI / 180;
-        const toStartX = annotation.startX - annotation.endX;
-        const toStartY = annotation.startY - annotation.endY;
-        const localX = toStartX * Math.cos(-angle) - toStartY * Math.sin(-angle);
-        const localY = toStartX * Math.sin(-angle) + toStartY * Math.cos(-angle);
-        const localLength = Math.sqrt(localX * localX + localY * localY);
-        if (!localLength) {
-          connectionX = annotation.endX;
-          connectionY = annotation.endY;
-          break;
-        }
-        const localUnitX = localX / localLength;
-        const localUnitY = localY / localLength;
-        const tx = Math.abs(localUnitX) > 0.0001 ? (tagWidth / 2) / Math.abs(localUnitX) : Infinity;
-        const ty = Math.abs(localUnitY) > 0.0001 ? (tagHeight / 2) / Math.abs(localUnitY) : Infinity;
-        const t = Math.min(tx, ty);
-        const hitX = localUnitX * t;
-        const hitY = localUnitY * t;
-        connectionX = annotation.endX + hitX * Math.cos(angle) - hitY * Math.sin(angle);
-        connectionY = annotation.endY + hitX * Math.sin(angle) + hitY * Math.cos(angle);
-        break;
-      }
-        
-      default:
-        connectionX = annotation.endX - unitX * shapeSize;
-        connectionY = annotation.endY - unitY * shapeSize;
-    }
-    
-    return { connectionX, connectionY };
-  };
-
+  const calculateConnectionPoint = calculateAnnotationConnectionPoint;
   // 生成带标注的PDF字节数据（供保存和导出共用）
   // includeImageAnnotations: 是否包含图像标注
   // saveMetadata: 是否保存元数据（默认true，导出PDF时应为false避免重复）
-  const generateAnnotatedPDFBytes = async (includeImageAnnotations = true, saveMetadata = true, onProgress, output = 'bytes') => {
+  const generateAnnotatedPDFBytes = async (includeImageAnnotations = true, saveMetadata = true, onProgress, output = 'bytes', annotationRendering = 'vector') => {
       onProgress?.({ phase: 'loading' });
       // 使用pdf-lib库处理PDF文件
       const { PDFDocument, rgb } = window.PDFLib;
@@ -291,6 +127,11 @@ export function createAnnotatedPdfExporter({ annotationFrameSize, pdfArrayBuffer
       
       // 只有在需要图像标注时才进行渲染（为其他工具显示）
       if (includeImageAnnotations && annotations.length > 0) {
+        if (annotationRendering === 'vector') onProgress?.({ phase: 'loading-font' });
+        const vectorFont = annotationRendering === 'vector' ? await loadVectorAnnotationFont() : null;
+        const createAnnotationCanvas = exportBox => vectorFont
+          ? createVectorAnnotationCanvas(vectorFont, exportBox, window.PDFLib)
+          : document.createElement('canvas');
         // Pre-index once. Filtering the complete annotation array for every
         // PDF page became expensive on large annotated documents.
         const annotationsByPage = new Map();
@@ -349,7 +190,7 @@ export function createAnnotatedPdfExporter({ annotationFrameSize, pdfArrayBuffer
             const coordinateScaleX = coordinateScale;
             const coordinateScaleY = coordinateScale;
 
-            const annotCanvas = document.createElement('canvas');
+            const annotCanvas = createAnnotationCanvas(exportBox);
             // 高分辨率Canvas：使用2倍分辨率提升图像质量
             const canvasScale = 2; // 提高Canvas分辨率
             annotCanvas.width = exportWidth * canvasScale;
@@ -999,36 +840,44 @@ export function createAnnotatedPdfExporter({ annotationFrameSize, pdfArrayBuffer
           // Base64 conversion and its ~33% temporary memory overhead.
           let annotPngBytes = null;
           let annotImage = null;
+          let croppedOverlay = null;
           try {
-            annotPngBytes = await canvasToPngBytes(annotCanvas);
-            annotImage = await pdfDoc.embedPng(annotPngBytes);
+            if (annotCanvas.isPdfVectorCanvas) {
+              annotCanvas.appendToPage(pages[pageIndex]);
+            } else {
+              croppedOverlay = cropPdfAnnotationCanvas(annotCanvas, exportBox);
+            }
+            if (!annotCanvas.isPdfVectorCanvas && croppedOverlay) {
+              if (croppedOverlay.canvas !== annotCanvas) {
+                annotCanvas.width = 0;
+                annotCanvas.height = 0;
+              }
+              annotPngBytes = await canvasToPngBytes(croppedOverlay.canvas);
+              annotImage = await pdfDoc.embedPng(annotPngBytes);
+            }
           } finally {
             // embedPng decodes pixels but does not yet embed/compress them.
             // Release the Canvas before compression, then finish this image
             // below so pdfDoc.images does not retain raw pixels for every page.
             annotCanvas.width = 0;
             annotCanvas.height = 0;
+            if (croppedOverlay?.canvas !== annotCanvas && croppedOverlay?.canvas) {
+              croppedOverlay.canvas.width = 0;
+              croppedOverlay.canvas.height = 0;
+            }
             annotPngBytes = null;
           }
 
-          await annotImage.embed();
-
-          // 将标注图像嵌入到PDF页面
-          const pdfPage = pages[pageIndex];
-          
-          // 修复：确保Canvas图像尺寸与PDF页面尺寸匹配
-          // Canvas实际尺寸是 viewport.width * canvasScale, viewport.height * canvasScale
-          // PDF页面尺寸是 width, height
-          // 需要确保图像正确缩放以匹配PDF页面
-
-
-          pdfPage.drawImage(annotImage, {
-            x: exportBox.x,
-            y: exportBox.y,
-            width: exportWidth,
-            height: exportHeight,
-            opacity: 1
-          });
+          if (annotImage) {
+            await annotImage.embed();
+            pages[pageIndex].drawImage(annotImage, {
+              x: croppedOverlay.x,
+              y: croppedOverlay.y,
+              width: croppedOverlay.width,
+              height: croppedOverlay.height,
+              opacity: 1
+            });
+          }
           annotImage = null;
           completedExportPages += 1;
           onProgress?.({ phase: 'rendering', completedPages: completedExportPages, totalPages: totalExportPages, pageNumber: pageNum });

@@ -5,6 +5,7 @@ import { readWorkspaceAppAst } from '../testUtils/workspaceAppSource';
 import generate from '@babel/generator';
 import { prepareExportDraft } from './exportDraftCheckpoint';
 import { getPdfExportProgress } from './pdfExportProgress';
+import { downloadBlob } from './downloadBlob';
 
 const ast = readWorkspaceAppAst();
 const app = ast.program.body.find(node => node.type === 'FunctionDeclaration' && node.id.name === 'AppContent');
@@ -15,6 +16,8 @@ const settle = async () => { for (let i = 0; i < 24; i++) await Promise.resolve(
 let click;
 beforeEach(() => {
   jest.useFakeTimers('modern');
+  URL.createObjectURL = jest.fn(() => 'blob:export-test');
+  URL.revokeObjectURL = jest.fn();
   click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   jest.spyOn(console, 'log').mockImplementation(() => {});
   jest.spyOn(console, 'info').mockImplementation(() => {});
@@ -30,7 +33,7 @@ function makeExport() {
     pdfFile: { size: 10 }, pdfArrayBuffer: null, pdfFileName: 'drawing', totalPages: 1,
     annotations: [{ id: 'a', page: 1 }], isElectron: () => false, pdfOpenRequestRef: { current: 1 },
     markAnnotationDraftDirty: jest.fn(), flushAnnotationDraft: jest.fn(() => new Promise(() => {})),
-    prepareExportDraft, getPdfExportProgress,
+    prepareExportDraft, getPdfExportProgress, downloadBlob,
     publishPdfExportProgress: value => progress.push(value),
     generateAnnotatedPDFBytes: jest.fn(async (images, metadata, report) => {
       report({ phase: 'loading' });

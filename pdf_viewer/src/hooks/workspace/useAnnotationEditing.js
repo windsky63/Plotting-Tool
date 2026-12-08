@@ -1,5 +1,5 @@
+import { createManualAnnotation } from "../../utils/createManualAnnotation";
 import { useState, useRef, useCallback, useEffect } from "react";
-import { normalizeTextRectangleAnnotation, DEFAULT_TEXT_RECTANGLE_FRAME_SIZE } from "../../utils/textRectangleFrame";
 import { getAnnotationMovePages, applyAnnotationMovePatches, buildAnnotationMoveTransaction } from "../../utils/annotationMoveTransaction";
 import { getAnnotationOrigin, buildOriginCounts, classifyAnnotationEdit, buildPrimitiveChanges } from "../../utils/annotationQuality";
 import { buildDirectWeldAdjustmentPlan } from "../../utils/weldAdjustmentDeltaUtils";
@@ -101,22 +101,10 @@ export default function useAnnotationEditing({
     }
     
     const latestAutoBatchAnnotation = latestAutoBatchAnnotationRef.current;
-    const newAnnotation = normalizeTextRectangleAnnotation({
-      ...annotation,
-      // 如果标注已经有ID，保持原ID；否则生成新ID
-      id: annotation.id || `${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-      timestamp: annotation.timestamp || new Date().toISOString(),
-      type: 'text', // 固定为文字标注
+    const newAnnotation = createManualAnnotation(annotation, {
       color: annotationColor,
-      frameSize: annotation.borderShape === 'text-rectangle'
-        ? DEFAULT_TEXT_RECTANGLE_FRAME_SIZE
-        : (annotation.frameSize ?? (annotationFrameSize || 56.7)),
-      isUploaded: false, // 新添加的标注默认未上传
-      origin: 'manual',
-      batchRunId: annotation.batchRunId || latestAutoBatchAnnotation?.batchRunId || null,
-      qualityCorrection: !!(annotation.batchRunId || latestAutoBatchAnnotation?.batchRunId),
-      qualityModified: false,
-      isBatchGenerated: false // 标记为非批量生成
+      frameSize: annotationFrameSize,
+      latestBatchAnnotation: latestAutoBatchAnnotation
     });
     
     // 使用新的撤销重做系统，添加防自动更新逻辑

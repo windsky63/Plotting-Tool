@@ -1,4 +1,5 @@
 import { readWorkspaceAppAst } from '../testUtils/workspaceAppSource';
+import { createManualAnnotation } from './createManualAnnotation';
 
 
 
@@ -11,6 +12,7 @@ const handler = app.body.body.flatMap(node => node.declarations || [])
 const code = generate(handler).code;
 function setup(continuous = true) {
   const context = {
+    createManualAnnotation,
     activeAnnotationRule: {id: 'r', name: 'test', prefix: 'F', currentNumber: 100, increment: 2},
     annotationRules: [{id: 'r', currentNumber: 100}],
     annotations: [{id: 'existing', page: 4}], continuousRuleNumberingEnabled: continuous, continuousRuleNumber: 100,

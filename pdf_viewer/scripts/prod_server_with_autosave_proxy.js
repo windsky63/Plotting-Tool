@@ -2419,6 +2419,15 @@ const serveStatic = (req, res) => {
     return;
   }
 
+  // SPA fallback applies to page navigation, never to an unmatched API.
+  if (requestPath === '/api' || requestPath.startsWith('/api/')) {
+    send(res, 404, JSON.stringify({ error: 'api_not_found' }), {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store'
+    });
+    return;
+  }
+
   let filePath = path.resolve(ROOT, requestPath.replace(/^\/+/, ''));
   if (!filePath.startsWith(ROOT)) {
     send(res, 403, 'Forbidden');

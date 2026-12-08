@@ -3,6 +3,7 @@ const os = require('os');
 const path = require('path');
 const {spawn} = require('child_process');
 const {pipeline} = require('stream/promises');
+const {randomUUID} = require('crypto');
 
 function createPdfExportOptimizer() {
   const python = process.env.PDF_OPTIMIZE_PYTHON || process.env.PDF_PAGE_CACHE_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
@@ -26,6 +27,7 @@ function createPdfExportOptimizer() {
     }
   };
   async function run(req, res) {
+    const requestId = randomUUID();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'luotu-pdf-optimize-'));
     const input = path.join(dir, 'input.pdf'), output = path.join(dir, 'output.pdf');
     let child, expired = false;
@@ -39,9 +41,18 @@ function createPdfExportOptimizer() {
       const bytes = fs.statSync(input).size;
       if (expired) throw Error('Optimization cancelled');
       await new Promise((resolve, reject) => {
-        child = spawn(python, [path.join(__dirname, 'optimize_pdf_export.py'), input, output], {windowsHide: true, stdio: 'ignore'});
+        let stderr = Buffer.alloc(0);
+        child = spawn(python, [path.join(__dirname, 'optimize_pdf_export.py'), input, output],
+          {windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
+            env: {...process.env, PYTHONIOENCODING: 'utf-8'}});
+        child.stderr.on('data', chunk => { stderr = Buffer.concat([stderr, chunk]).subarray(-8192); });
         child.on('error', reject);
-        child.on('close', code => code === 0 && !expired ? resolve() : reject(Error('PDF optimization or validation failed')));
+        child.on('close', (code, signal) => {
+          if (code === 0 && !expired) { resolve(); return; }
+          const error = Error('PDF optimization or validation failed');
+          error.diagnostic = {exitCode: code, signal, stderr: stderr.toString('utf8')};
+          reject(error);
+        });
       });
       const size = fs.statSync(output).size;
       if (size >= bytes) {res.writeHead(204, {'Cache-Control': 'no-store'}); res.end(); return;}
@@ -49,7 +60,9 @@ function createPdfExportOptimizer() {
         'Cache-Control': 'no-store', 'X-Pdf-Original-Bytes': String(bytes)});
       await pipeline(fs.createReadStream(output), res);
     } catch (error) {
-      reply(res, 422, {error: 'PDF optimization unavailable; use original export'});
+      const diagnostic = {requestId, message: error.message, ...error.diagnostic};
+      console.error('[pdf-export/optimize]', diagnostic);
+      reply(res, 422, {error: 'PDF optimization unavailable; use original export', diagnostic});
     } finally {
       clearTimeout(timer); res.removeListener('close', closed);
       // The child has exited before deleting its task-owned temporary directory.

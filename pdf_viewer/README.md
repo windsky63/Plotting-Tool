@@ -71,6 +71,10 @@ deploy.bat
 - 3005 端口的生产前端实际读取的是 `build_prod/`。
 - 只有执行 `deploy.bat` 时，才会将最新的 `build/` 复制到 `build_prod/`，并重启 3005 端口上的生产服务。
 
+生产服务统一使用 `scripts/prod_server_with_autosave_proxy.js`，运行 `npm run serve-prod` 即可启动。部署服务端修改后须重启 Node 进程；仅更新前端文件不会更新正在运行的接口。部署后访问 `/api/pdf-export/optimize/status` 应返回 JSON，且 `available` 为 `true` 时才可执行优化。
+
+桌面端入口为 `public/electron.js`，预加载脚本为同目录的 `public/preload.js`。Windows 开机启动由 `root_scripts/install_web_startup_task.ps1` 注册，统一运行 `root_scripts/start_remote_workstation.ps1`。前端草稿保存由 `src/hooks/workspace/useAnnotationDraftPersistence.js` 调度本地与云端持久化 Worker。
+
 ## 项目结构
 
 ```
@@ -83,7 +87,7 @@ pdf查看器/
 │   ├── components/
 │   │   ├── PDFViewer.js    # PDF查看器组件
 │   │   ├── Toolbar.js      # 工具栏组件
-│   │   └── Sidebar.js      # 侧边栏组件
+│   │   └── BookmarkPanel.js # 书签面板
 │   ├── App.js              # 主应用组件
 │   ├── App.css             # 应用样式
 │   ├── index.js            # React入口文件

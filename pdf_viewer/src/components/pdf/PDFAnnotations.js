@@ -1,3 +1,4 @@
+import { calculateAnnotationDimensions } from '../../utils/annotationDimensions';
 /**
  * PDF注释功能模块
  * 负责处理所有PDF注释相关的创建、编辑、渲染功能
@@ -6,7 +7,7 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { getNextPipeSegmentLabel } from '../../utils/pipeSegmentUtils';
 import { shouldCreatePipeSegmentOnMouseDown } from '../../utils/pdfInteractionUtils';
-import { getSquareLeaderConnection } from '../../utils/squareLeaderConnection';
+import { calculateAnnotationConnectionPoint } from '../../utils/annotationConnectionPoint';
 import {
   getFixedA3TenMmFrameSize,
   isFixedA3TenMmShape,
@@ -163,171 +164,12 @@ export const usePDFAnnotations = ({
       ? getFixedA3TenMmFrameSize(annotationPageSize)
       : getAnnotationFrameSize(annotation, annotationFrameSize || 56.7);
 
-    // 计算文本的显示宽度（考虑中英文字符）
-    const getTextWidth = (text, fontSize) => {
-      let width = 0;
-      for (let i = 0; i < text.length; i++) {
-        const char = text[i];
-        if (/[\u4e00-\u9fa5]/.test(char)) {
-          // 中文字符
-          width += fontSize;
-        } else {
-          // 英文字符和数字
-          width += fontSize * 0.6;
-        }
-      }
-      return width;
-    };
-
-    const textWidth = getTextWidth(text, fontSize);
-    const textHeight = fontSize;
-    const padding = 6; // 减小文本边距
-    
-    // 计算基于字体大小的基准尺寸（34px字体为基准，对角线约1cm）
-    const baseFontSize = 34;
-    const baseDiagonalLength = baseFrameSize; // 默认1cm，可由工具栏或单个标注自定义
-    // 固定标注框大小，不随字体大小而改变
-    const scaledDiagonalLength = baseDiagonalLength; // 固定为基准大小
-    
-    // 计算基于文本内容的最小尺寸需求（更保守的计算）
-    const textRequiredWidth = textWidth + padding * 2;
-    const textRequiredHeight = textHeight + padding * 2;
-    
-    // 只有当文本确实需要更大空间时才放大标注框
-    const textBasedRadius = Math.max(textRequiredWidth, textRequiredHeight) / 2;
-    const textBasedDiagonalLength = textBasedRadius * 2;
-    
-    // 固定标注框尺寸，当文本长度大于等于2个字符时保持固定大小
-    const finalDiagonalLength = !fixedA3Shape && (text.length < 2 && textBasedDiagonalLength > scaledDiagonalLength)
-      ? textBasedDiagonalLength 
-      : scaledDiagonalLength;
-    
-    // 对于所有形状，外接圆直径等于对角线长度
-    const circumscribedRadius = finalDiagonalLength / 2;
-    
-    // 圆形：半径就是外接圆半径
-    const circleRadius = circumscribedRadius;
-    
-    // 菱形：从中心到顶点的距离等于外接圆半径
-    const diamondRadius = circumscribedRadius;
-    
-    // 矩形：对角线长度等于finalDiagonalLength，所以半边长为对角线/2√2
-    const rectangleHalfSide = finalDiagonalLength / (2 * Math.sqrt(2));
-
-    // 长方形框按实际文字宽度扩展；留出细小但足够的描边间距。
-    const textRectangleFrameScale = Math.max(0.35, baseFrameSize / 56.7);
-    const textRectangleWidth = Math.max(
-      textWidth + 2,
-      (textWidth + Math.max(2, fontSize * 0.18)) * textRectangleFrameScale
-    );
-    const textRectangleHeight = Math.max(
-      fontSize * 1.02,
-      fontSize * 1.1 * textRectangleFrameScale
-    );
-    
-    // 水平线长度：与对角线长度相等
-    const lineLength = finalDiagonalLength;
-    
-    return {
-      circleRadius,
-      diamondRadius,
-      rectangleHalfSide,
-      textRectangleWidth,
-      textRectangleHeight,
-      lineLength,
-      diagonalLength: finalDiagonalLength
-    };
+    // Shared shape sizing; page-specific frame resolution stays above.
+    return calculateAnnotationDimensions(text, fontSize, { baseFrameSize, fixedA3Shape });
   }, [annotationFrameSize, getPageSize, pageSize]);
 
   // 计算引导线与标注框的最佳连接点
-  const calculateConnectionPoint = useCallback((annotation, shapeType, shapeSize) => {
-    if (!annotation.hasLeaderLine) return null;
-    
-    const dx = annotation.endX - annotation.startX;
-    const dy = annotation.endY - annotation.startY;
-    const length = Math.sqrt(dx * dx + dy * dy);
-    
-    if (length === 0) return { connectionX: annotation.endX, connectionY: annotation.endY };
-    
-    const unitX = dx / length;
-    const unitY = dy / length;
-    
-    let connectionX, connectionY;
-    
-    switch (shapeType) {
-      case 'circle':
-        // 圆形：连接到圆周上最接近引导线方向的点
-        connectionX = annotation.endX - unitX * shapeSize;
-        connectionY = annotation.endY - unitY * shapeSize;
-        break;
-        
-      case 'diamond':
-        // 菱形：连接到最接近引导线方向的顶点
-        const vertices = [
-          { x: annotation.endX, y: annotation.endY - shapeSize, name: 'top' },
-          { x: annotation.endX + shapeSize, y: annotation.endY, name: 'right' },
-          { x: annotation.endX, y: annotation.endY + shapeSize, name: 'bottom' },
-          { x: annotation.endX - shapeSize, y: annotation.endY, name: 'left' }
-        ];
-        
-        // 找到距离引导线起点最近的顶点
-        let closestVertex = vertices[0];
-        let minDistance = Infinity;
-        
-        vertices.forEach(vertex => {
-          const distanceToStart = Math.sqrt(
-            Math.pow(vertex.x - annotation.startX, 2) + 
-            Math.pow(vertex.y - annotation.startY, 2)
-          );
-          if (distanceToStart < minDistance) {
-            minDistance = distanceToStart;
-            closestVertex = vertex;
-          }
-        });
-        
-        connectionX = closestVertex.x;
-        connectionY = closestVertex.y;
-        break;
-        
-      case 'rectangle':
-        ({ connectionX, connectionY } = getSquareLeaderConnection(annotation, shapeSize));
-        break;
-
-      case 'text-rectangle':
-      case 'pipe-tag': {
-        const tagWidth = shapeSize?.width || 130;
-        const tagHeight = shapeSize?.height || 23;
-        const angle = (Number(annotation.rotation) || 0) * Math.PI / 180;
-        const toStartX = annotation.startX - annotation.endX;
-        const toStartY = annotation.startY - annotation.endY;
-        const localX = toStartX * Math.cos(-angle) - toStartY * Math.sin(-angle);
-        const localY = toStartX * Math.sin(-angle) + toStartY * Math.cos(-angle);
-        const localLength = Math.sqrt(localX * localX + localY * localY);
-        if (!localLength) {
-          connectionX = annotation.endX;
-          connectionY = annotation.endY;
-          break;
-        }
-        const localUnitX = localX / localLength;
-        const localUnitY = localY / localLength;
-        const tx = Math.abs(localUnitX) > 0.0001 ? (tagWidth / 2) / Math.abs(localUnitX) : Infinity;
-        const ty = Math.abs(localUnitY) > 0.0001 ? (tagHeight / 2) / Math.abs(localUnitY) : Infinity;
-        const t = Math.min(tx, ty);
-        const hitX = localUnitX * t;
-        const hitY = localUnitY * t;
-        connectionX = annotation.endX + hitX * Math.cos(angle) - hitY * Math.sin(angle);
-        connectionY = annotation.endY + hitX * Math.sin(angle) + hitY * Math.cos(angle);
-        break;
-      }
-        
-      default:
-        // 默认使用简单的半径计算
-        connectionX = annotation.endX - unitX * shapeSize;
-        connectionY = annotation.endY - unitY * shapeSize;
-    }
-    
-    return { connectionX, connectionY };
-  }, []);
+  const calculateConnectionPoint = calculateAnnotationConnectionPoint;
 
   // 标注样式配置
   const annotationStyles = useMemo(() => ({

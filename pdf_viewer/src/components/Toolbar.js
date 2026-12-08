@@ -1226,7 +1226,7 @@ const Toolbar = ({
           </Button>
         </Tooltip>
         
-        {/* 保持原有两种PDF生成逻辑，只允许在不需要标注版时跳过高内存阶段。 */}
+        {/* Vector is the default annotated output; retain the image renderer. */}
         <Dropdown
           trigger={['click']}
           placement="bottom"
@@ -1239,8 +1239,13 @@ const Toolbar = ({
               },
               {
                 key: 'both',
-                label: '导出可编辑版与标注版',
+                label: '导出可编辑版与矢量标注版',
                 onClick: () => onExportPDF?.('both')
+              },
+              {
+                key: 'both-image',
+                label: '导出可编辑版与图片标注版',
+                onClick: () => onExportPDF?.('both-image')
               }
             ]
           }}

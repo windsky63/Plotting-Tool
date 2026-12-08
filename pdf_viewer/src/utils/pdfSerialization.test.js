@@ -143,7 +143,7 @@ test('embedding each image immediately releases decoded pixels without changing 
   const source = fs.readFileSync(path.join(__dirname, '../hooks/workspace/usePdfSaveExport.js'), 'utf8');
   const exporterSource = fs.readFileSync(path.join(__dirname, '../services/pdf/createAnnotatedPdfExporter.js'), 'utf8');
   expect(exporterSource).toMatch(/await annotImage\.embed\(\);/);
-  expect(source).toContain("exportReporter('annotated'), 'blob'");
+  expect(source).toContain("exportReporter('annotated'), 'blob', annotationRendering");
 });
 
 test('slow timer resume receives a fresh work budget, not a new wait after every object', async () => {

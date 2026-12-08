@@ -1,7 +1,7 @@
 import tempfile
 from pathlib import Path
 import fitz
-from optimize_pdf_export import optimize, attachments
+from optimize_pdf_export import optimize, attachments, has_digital_signature
 
 
 def test():
@@ -42,5 +42,40 @@ def test():
         print('bytes', source.stat().st_size, '->', target.stat().st_size)
 
 
+def test_signature_fields():
+    with tempfile.TemporaryDirectory(prefix='luotu-signature-test-') as folder:
+        source, target = Path(folder) / 'unsigned.pdf', Path(folder) / 'output.pdf'
+        with fitz.open() as doc:
+            page = doc.new_page()
+            widget = fitz.Widget()
+            widget.field_name = 'EmptySignature'
+            widget.field_type = fitz.PDF_WIDGET_TYPE_SIGNATURE
+            widget.rect = fitz.Rect(20, 20, 100, 50)
+            page.add_widget(widget)
+            doc.save(source)
+        with fitz.open(source) as doc:
+            assert doc.get_sigflags() > 0
+            assert not has_digital_signature(doc)
+        optimize(str(source), str(target))
+        with fitz.open(target) as doc:
+            assert len(list(doc[0].widgets())) == 1
+            assert not has_digital_signature(doc)
+        # A signature dictionary must still block rewriting even without a widget.
+        with fitz.open(source) as doc:
+            xref = doc.get_new_xref()
+            doc.update_object(xref, '<< /Type /Sig /ByteRange [0 10 20 30] /Contents <1234> >>')
+            doc.xref_set_key(doc.pdf_catalog(), 'TestSignature', '%d 0 R' % xref)
+            signed = Path(folder) / 'signed.pdf'
+            doc.save(signed)
+        try:
+            optimize(str(signed), str(Path(folder) / 'rejected.pdf'))
+        except ValueError as error:
+            assert 'signed PDF' in str(error)
+        else:
+            raise AssertionError('Signed PDF was rewritten')
+        print('PASS empty signature fields preserved; signature dictionaries rejected')
+
+
 if __name__ == '__main__':
     test()
+    test_signature_fields()

@@ -1,3 +1,4 @@
+import { createManualAnnotation } from "./utils/createManualAnnotation";
 import useWorkspaceShortcuts from './hooks/workspace/useWorkspaceShortcuts';
 import usePdfSaveExport from './hooks/workspace/usePdfSaveExport';
 import usePdfDocumentOpening from './hooks/workspace/usePdfDocumentOpening';
@@ -55,7 +56,6 @@ import {
   getPageAnnotationRevision,
   getPageAnnotations
 } from './utils/pageAnnotationIndex';
-import { DEFAULT_TEXT_RECTANGLE_FRAME_SIZE, normalizeTextRectangleAnnotation } from './utils/textRectangleFrame';
 import {
   CANVAS_PERFORMANCE_STORAGE_KEY,
   normalizeCanvasPerformanceMode
@@ -2085,22 +2085,10 @@ function AppContent() {
       
       // 创建新标注
       const latestAutoBatchAnnotation = latestAutoBatchAnnotationRef.current;
-      const newAnnotation = normalizeTextRectangleAnnotation({
-        ...annotationWithRule,
-        // 如果标注已经有ID，保持原ID；否则生成新ID
-        id: annotation.id || `${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-        timestamp: annotation.timestamp || new Date().toISOString(),
-        type: 'text',
+      const newAnnotation = createManualAnnotation(annotationWithRule, {
         color: annotationColor,
-        frameSize: annotation.borderShape === 'text-rectangle'
-          ? DEFAULT_TEXT_RECTANGLE_FRAME_SIZE
-          : (annotation.frameSize ?? (annotationFrameSize || 56.7)),
-        isUploaded: false, // 新添加的标注默认未上传
-        origin: 'manual',
-        batchRunId: annotation.batchRunId || latestAutoBatchAnnotation?.batchRunId || null,
-        qualityCorrection: !!(annotation.batchRunId || latestAutoBatchAnnotation?.batchRunId),
-        qualityModified: false,
-        isBatchGenerated: false // 标记为非批量生成
+        frameSize: annotationFrameSize,
+        latestBatchAnnotation: latestAutoBatchAnnotation
       });
       
       // 更新统计数据 - 手动添加（使用规则）
