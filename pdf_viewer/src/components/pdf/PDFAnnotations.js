@@ -1,3 +1,4 @@
+import {clientToPageView} from '../../utils/pageViewRotation';
 import { calculateAnnotationDimensions } from '../../utils/annotationDimensions';
 /**
  * PDF注释功能模块
@@ -201,9 +202,9 @@ export const usePDFAnnotations = ({
     const t1 = performance.now();
     setIsDrawing(true);
     const t2 = performance.now();
-    const rect = event.currentTarget.getBoundingClientRect();
-    const x = (event.clientX - rect.left) / scale;
-    const y = (event.clientY - rect.top) / scale;
+    const point = clientToPageView(event.currentTarget, event.clientX, event.clientY);
+    const x = point.x / scale;
+    const y = point.y / scale;
     
     // 根据当前的标注形状设置默认字体大小
     let finalFontSize = annotationFontSize;
@@ -288,9 +289,9 @@ export const usePDFAnnotations = ({
     event.preventDefault();
     event.stopPropagation();
     
-    const rect = event.currentTarget.getBoundingClientRect();
-    const x = (event.clientX - rect.left) / scale;
-    const y = (event.clientY - rect.top) / scale;
+    const point = clientToPageView(event.currentTarget, event.clientX, event.clientY);
+    const x = point.x / scale;
+    const y = point.y / scale;
     
     // 计算拖拽距离，判断是否为拖拽操作
     const dragDistance = Math.sqrt(
@@ -376,9 +377,9 @@ export const usePDFAnnotations = ({
     event.preventDefault();
     event.stopPropagation();
     
-    const rect = event.currentTarget.getBoundingClientRect();
-    const x = (event.clientX - rect.left) / scale;
-    const y = (event.clientY - rect.top) / scale;
+    const point = clientToPageView(event.currentTarget, event.clientX, event.clientY);
+    const x = point.x / scale;
+    const y = point.y / scale;
     
     const makePipeSegmentLabel = (counter) => (
       generatePipeSegmentLetter

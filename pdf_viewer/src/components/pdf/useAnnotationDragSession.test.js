@@ -59,6 +59,21 @@ test('mouseup flushes last coordinates before RAF, right-drag keeps the pipe end
   expect(frames.size).toBe(0);
 });
 
+test('dragging a rotated page commits deltas in original PDF axes', () => {
+  const page = document.createElement('div');
+  page.setAttribute('data-view-rotation', '90');
+  config = {containerRef: {current: {
+    getBoundingClientRect: () => ({left: 100, top: 200}), querySelector: () => page,
+  }}};
+  render();
+  mouse('mouseup', 110, 250);
+  const updates = commit.mock.calls[0][0][0].updates;
+  expect(updates.startX).toBeCloseTo(30);
+  expect(updates.startY).toBeCloseTo(20);
+  expect(updates.endX).toBeCloseTo(50);
+  expect(updates.endY).toBeCloseTo(40);
+});
+
 test('group movement across pages commits all selected annotations in a single call', () => {
   config = { multiSelectedAnnotationIds: ['a', 'b'], multiAnnotationStartPositions: { a: source[0], b: source[1] } };
   render(); mouse('mousemove', 130, 250); frame();

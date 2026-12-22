@@ -1,0 +1,9 @@
+{
+  "ocr_server_port": 8766,
+  "ocr_server_host": "localhost",
+  "ocr_use_same_origin_proxy": true,
+  "mineru_base_url": "/mineru",
+  "weld_ai_use_same_origin_proxy": true,
+  "support_chat_url": "/support-proxy",
+  "ocr_backend": "remote"
+}

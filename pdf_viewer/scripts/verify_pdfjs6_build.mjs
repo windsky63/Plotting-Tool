@@ -25,6 +25,9 @@ assert.deepEqual(
   `Expected only the versioned raw PDF.js 6 worker, found: ${workers.join(', ')}`,
 );
 assert.ok(!files.includes('pdf.worker.min.js'), 'Legacy PDF.js 3 worker remains in the production build');
+for (const asset of ['jbig2.wasm', 'jbig2_nowasm_fallback.js', 'openjpeg.wasm', 'qcms_bg.wasm']) {
+  assert.ok(files.includes(`pdfjs-6.3.289/wasm/${asset}`), `Missing PDF decoder asset: ${asset}`);
+}
 
 const workerSource = readFileSync(join(buildPath, workers[0]), 'utf8');
 assert.match(workerSource, /6\.3\.289/, 'Worker source does not contain the expected API version');

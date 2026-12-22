@@ -88,6 +88,12 @@ npm test
 
 ## 生产部署
 
+### Docker 部署
+
+已提供 Web 服务的容器配置，部署步骤、外部后端接入及数据迁移说明见 [DOCKER.md](DOCKER.md)。
+
+### Windows 部署
+
 Windows 环境可在 `pdf_viewer` 目录运行：
 
 ```powershell

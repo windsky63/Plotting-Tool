@@ -27,8 +27,6 @@ const pdfPageCacheService = (process.env.ENABLE_PDF_PAGE_CACHE === '1' || PORT =
   ? createPdfPageCacheService({ rootDir: path.resolve(__dirname, '..') })
   : null;
 const OCR_CONNECTION_LOG_FILE = path.resolve(PROCESSING_LOG_DIR, 'latest-ocr-connection.log');
-const AUTOSAVE_TARGET_HOST = process.env.AUTOSAVE_TARGET_HOST || '127.0.0.1';
-const AUTOSAVE_TARGET_PORT = Number(process.env.AUTOSAVE_TARGET_PORT || 8789);
 const SUPPORT_TARGET_HOST = process.env.SUPPORT_TARGET_HOST || '127.0.0.1';
 const SUPPORT_TARGET_PORT = Number(process.env.SUPPORT_TARGET_PORT || 8788);
 const OCR_TARGET_HOST = process.env.OCR_TARGET_HOST || '127.0.0.1';
@@ -374,7 +372,6 @@ const getAuditCategory = req => {
   const requestPath = getRequestPath(req);
   if (requestPath === '/ocr-text-detect-upload') return 'ocr-text';
   if (requestPath === '/api/admin/audit/event') return 'user-event';
-  if (requestPath.startsWith('/api/autosave/')) return 'autosave';
   if (requestPath === '/health') return 'health';
   if (requestPath.startsWith('/api/admin/audit/')) return 'admin-api';
   if (requestPath === '/admin') return 'admin-page';
@@ -1504,6 +1501,37 @@ const handleAuditStats = (req, res) => {
   });
 };
 
+const updateClients = new Set();
+const updateNoticeToken = crypto.randomBytes(32).toString('hex');
+const handleUpdateNotice = async (req, res) => {
+  if (req.method !== 'POST') return send(res, 405, 'Method not allowed');
+  if (req.headers['x-update-token'] !== updateNoticeToken) return send(res, 403, 'Forbidden');
+  try {
+    const body = await readJsonBody(req, 4096);
+    const message = String(body.message || '').trim();
+    if (!message || message.length > 500) return send(res, 400, '通知内容需为1至500字');
+    const notice = JSON.stringify({ id: crypto.randomUUID(), message });
+    let connections = 0;
+    for (const client of updateClients) {
+      if (!client.destroyed && !client.writableEnded) {
+        client.write('data: ' + notice + '\n\n');
+        connections++;
+      }
+    }
+    send(res, 200, JSON.stringify({ ok: true, connections }), { 'Content-Type': 'application/json; charset=utf-8' });
+  } catch (error) {
+    send(res, 400, '通知发送失败');
+  }
+};
+const serveUpdateStream = (req, res) => {
+  if (req.method !== 'GET') return send(res, 405, 'Method not allowed');
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
+  res.write(': connected\n\n');
+  updateClients.add(res);
+  const timer = setInterval(() => res.write(': heartbeat\n\n'), 25000);
+  res.on('close', () => { clearInterval(timer); updateClients.delete(res); });
+};
+
 const serveAdmin = (req, res) => {
   send(res, 200, `<!doctype html>
 <html lang="zh-CN">
@@ -1569,6 +1597,11 @@ const serveAdmin = (req, res) => {
       <button class="secondary" id="resetFilters">重置</button>
       <button class="success" id="exportStats">导出当前统计</button>
     </div>
+    <div class="card filters">
+      <div class="filter-field" style="flex:1"><label for="updateMessage">更新通知（发送给当前在线页面）</label><input id="updateMessage" maxlength="500" value="落图工具即将更新，预计更新耗时约10分钟。请及时保存当前图纸和标注，更新完成后再刷新页面。" /></div>
+      <button id="sendUpdateNotice">通知在线用户即将更新</button>
+      <span id="updateNoticeStatus" role="status"></span>
+    </div>
     <div class="stats" id="stats"></div>
     <div class="charts" id="charts"></div>
     <div class="card" style="padding:0; overflow:auto; margin-bottom:12px;">
@@ -1585,14 +1618,14 @@ const serveAdmin = (req, res) => {
       <table>
         <thead><tr><th>项目</th><th>任务数</th><th>处理页数</th><th>PDF数</th><th>新增焊口</th><th>手动/自动新增</th><th>自动占比</th><th>一次通过率</th><th>人工耗时</th><th>材料识别</th><th>主要操作</th></tr></thead>
         <tbody id="projectSummary"></tbody>
-      </table>
+      </table><div class="table-toolbar" id="projectSummaryPager"></div>
     </div>
     <div class="card" style="padding:0; overflow:auto; margin-bottom:12px;">
       <div class="table-toolbar"><div class="chart-title">每份图纸标注统计</div></div>
       <table>
         <thead><tr><th>项目</th><th>图纸</th><th>ERP用户</th><th>标注总数</th><th>自动标注</th><th>自动比例</th><th>手动标注</th><th>手动比例</th><th>统计口径</th><th>快照时间</th></tr></thead>
         <tbody id="documentAnnotationSummary"></tbody>
-      </table>
+      </table><div class="table-toolbar" id="documentAnnotationSummaryPager"></div>
     </div>
     <div class="card" style="padding:0; margin-bottom:12px;">
       <div class="table-toolbar">
@@ -1619,14 +1652,14 @@ const serveAdmin = (req, res) => {
       <table>
         <thead><tr><th>ERP用户 @ IP</th><th>处理页数</th><th>PDF数</th><th>新增总数</th><th>手动新增</th><th>自动新增</th><th>自动占比</th><th>一次通过率</th><th>人工耗时</th><th>编辑</th><th>删除</th><th>材料识别</th><th>材料页</th></tr></thead>
         <tbody id="ipSummary"></tbody>
-      </table>
+      </table><div class="table-toolbar" id="ipSummaryPager"></div>
     </div>
     <div class="card" style="padding:0; overflow:auto; margin-top:12px;">
       <div class="chart-title" style="padding:12px 12px 0;">失败请求（当前筛选范围，最多显示50条）</div>
       <table>
         <thead><tr><th>时间</th><th>ERP用户</th><th>IP</th><th>状态</th><th>操作/路径</th><th>项目</th></tr></thead>
         <tbody id="failureSummary"></tbody>
-      </table>
+      </table><div class="table-toolbar" id="failureSummaryPager"></div>
     </div>
   </main>
   <script>
@@ -1634,6 +1667,30 @@ const serveAdmin = (req, res) => {
     const fmtTime = value => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '';
     const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
     let latestStatsData = null;
+    const pageStates = {};
+    const paginate = (id, rows) => {
+      const state = pageStates[id] ||= { page: 1, size: 10 };
+      const pages = Math.max(1, Math.ceil(rows.length / state.size));
+      state.page = Math.min(state.page, pages);
+      const pager = el(id + 'Pager');
+      pager.innerHTML = '<span>共 ' + rows.length + ' 条，第 ' + state.page + ' / ' + pages + ' 页</span>' +
+        '<button class="secondary" data-step="-1" ' + (state.page === 1 ? 'disabled' : '') + '>上一页</button>' +
+        '<button class="secondary" data-step="1" ' + (state.page === pages ? 'disabled' : '') + '>下一页</button>' +
+        '<select aria-label="每页条数">' + [10, 20, 50].map(size => '<option ' + (size === state.size ? 'selected' : '') + '>' + size + '</option>').join('') + '</select>';
+      pager.querySelectorAll('button').forEach(button => button.onclick = () => {
+        state.page += Number(button.dataset.step); renderTables();
+      });
+      pager.querySelector('select').onchange = event => {
+        state.size = Number(event.target.value); state.page = 1; renderTables();
+      };
+      return rows.slice((state.page - 1) * state.size, state.page * state.size);
+    };
+    const resetPages = () => Object.values(pageStates).forEach(state => { state.page = 1; });
+    const renderTables = () => {
+      if (!latestStatsData) return;
+      renderProjectTable(latestStatsData); renderDocumentAnnotationTable(latestStatsData);
+      renderUserTable(latestStatsData); renderFailureTable(latestStatsData);
+    };
     const actionLabelMap = {
       weld_add_manual: '手动新增焊口',
       weld_add_auto: '自动新增焊口',
@@ -1747,7 +1804,7 @@ const serveAdmin = (req, res) => {
             '<td>' + escapeHtml(item.materialRecognitions || 0) + '</td>' +
             '<td>' + escapeHtml(topActions) + '</td></tr>';
         });
-      el('projectSummary').innerHTML = rows.join('') || '<tr><td colspan="11" class="muted">没有匹配的项目数据</td></tr>';
+      el('projectSummary').innerHTML = paginate('projectSummary', rows).join('') || '<tr><td colspan="11" class="muted">没有匹配的项目数据</td></tr>';
     };
 
     const renderDocumentAnnotationTable = data => {
@@ -1763,7 +1820,7 @@ const serveAdmin = (req, res) => {
         '<td>' + escapeHtml(item.source) + '</td>' +
         '<td>' + escapeHtml(fmtTime(item.snapshotAt) || '-') + '</td></tr>'
       );
-      el('documentAnnotationSummary').innerHTML = rows.join('') || '<tr><td colspan="10" class="muted">当前范围内没有图纸数据</td></tr>';
+      el('documentAnnotationSummary').innerHTML = paginate('documentAnnotationSummary', rows).join('') || '<tr><td colspan="10" class="muted">当前范围内没有图纸数据</td></tr>';
     };
 
     const renderUserTable = data => {
@@ -1804,7 +1861,7 @@ const serveAdmin = (req, res) => {
             '<td>' + escapeHtml(pages.materialRecognitions || 0) + '</td>' +
             '<td>' + escapeHtml(pages.materialPages || 0) + '</td></tr>';
         });
-      el('ipSummary').innerHTML = rows.join('') || '<tr><td colspan="13" class="muted">没有匹配的用户数据</td></tr>';
+      el('ipSummary').innerHTML = paginate('ipSummary', rows).join('') || '<tr><td colspan="13" class="muted">没有匹配的用户数据</td></tr>';
     };
 
     async function loadStats() {
@@ -1962,6 +2019,9 @@ const serveAdmin = (req, res) => {
       el('usageTimeline').innerHTML = timelineRows.join('') || '<div class="muted">暂无生产环境数据</div>';
       renderUserTable(data);
 
+      renderFailureTable(data);
+    }
+    const renderFailureTable = data => {
       const failureRows = (data.failures || [])
         .sort((a, b) => String(b.time || '').localeCompare(String(a.time || ''))).map(entry => {
         const user = entry.erpUser || entry.details?.erpUser || '-';
@@ -1974,8 +2034,8 @@ const serveAdmin = (req, res) => {
           '<td>' + escapeHtml(operation) + '</td>' +
           '<td>' + escapeHtml(project) + '</td></tr>';
       });
-      el('failureSummary').innerHTML = failureRows.join('') || '<tr><td colspan="6" class="muted">当前范围内没有失败请求</td></tr>';
-    }
+      el('failureSummary').innerHTML = paginate('failureSummary', failureRows).join('') || '<tr><td colspan="6" class="muted">当前范围内没有失败请求</td></tr>';
+    };
 
     async function refreshAll() {
       try {
@@ -2025,18 +2085,34 @@ const serveAdmin = (req, res) => {
       setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     };
 
-    el('applyFilters').addEventListener('click', refreshAll);
+    el('applyFilters').addEventListener('click', () => { resetPages(); refreshAll(); });
     el('resetFilters').addEventListener('click', () => {
+      resetPages();
       ['filterFrom', 'filterTo', 'filterProject', 'filterErpUser', 'filterAction'].forEach(id => { el(id).value = ''; });
       refreshAll();
     });
     el('exportStats').addEventListener('click', exportCurrentStats);
     el('timelineBucketHours').addEventListener('change', refreshAll);
-    el('projectTableSearch').addEventListener('input', () => latestStatsData && renderProjectTable(latestStatsData));
-    el('projectTableSort').addEventListener('change', () => latestStatsData && renderProjectTable(latestStatsData));
-    el('userTableSearch').addEventListener('input', () => latestStatsData && renderUserTable(latestStatsData));
-    el('userTableSort').addEventListener('change', () => latestStatsData && renderUserTable(latestStatsData));
+    el('projectTableSearch').addEventListener('input', () => { if (pageStates.projectSummary) pageStates.projectSummary.page = 1; return latestStatsData && renderProjectTable(latestStatsData); });
+    el('projectTableSort').addEventListener('change', () => { if (pageStates.projectSummary) pageStates.projectSummary.page = 1; return latestStatsData && renderProjectTable(latestStatsData); });
+    el('userTableSearch').addEventListener('input', () => { if (pageStates.ipSummary) pageStates.ipSummary.page = 1; return latestStatsData && renderUserTable(latestStatsData); });
+    el('userTableSort').addEventListener('change', () => { if (pageStates.ipSummary) pageStates.ipSummary.page = 1; return latestStatsData && renderUserTable(latestStatsData); });
 
+    el('sendUpdateNotice').onclick = async () => {
+      const button = el('sendUpdateNotice');
+      const status = el('updateNoticeStatus');
+      button.disabled = true;
+      try {
+        const response = await fetch('/api/admin/update-notice', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Update-Token': '${updateNoticeToken}' },
+          body: JSON.stringify({ message: el('updateMessage').value })
+        });
+        if (!response.ok) throw new Error(await response.text());
+        const result = await response.json();
+        status.textContent = '已向 ' + result.connections + ' 个在线页面发送通知';
+      } catch (error) { status.textContent = '发送失败：' + error.message; }
+      finally { button.disabled = false; }
+    };
     refreshAll();
     setInterval(refreshAll, 30000);
   </script>
@@ -2045,11 +2121,6 @@ const serveAdmin = (req, res) => {
     'Content-Type': 'text/html; charset=utf-8',
     'Cache-Control': 'no-store'
   });
-};
-
-const proxyAutosave = (req, res) => {
-  const targetPath = req.url;
-  proxyRequest(req, res, AUTOSAVE_TARGET_HOST, AUTOSAVE_TARGET_PORT, targetPath);
 };
 
 const proxyDetectTextUpload = (req, res) => {
@@ -2505,6 +2576,9 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (req.url === '/api/update-notices/stream') { serveUpdateStream(req, res); return; }
+  if (req.url === '/api/admin/update-notice') { handleUpdateNotice(req, res); return; }
+
   if (req.url === '/admin') {
     serveAdmin(req, res);
     return;
@@ -2573,11 +2647,6 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (req.url.startsWith('/api/autosave/')) {
-    proxyAutosave(req, res);
-    return;
-  }
-
   if (req.url.startsWith('/support-proxy/')) {
     proxySupportRequest(req, res);
     return;
@@ -2594,7 +2663,6 @@ server.requestTimeout = 30 * 60 * 1000;
 server.listen(PORT, HOST, () => {
   console.log(`Luotu prod server listening on http://${HOST}:${PORT}`);
   console.log(`Serving ${ROOT}`);
-  console.log(`Autosave proxy -> http://${AUTOSAVE_TARGET_HOST}:${AUTOSAVE_TARGET_PORT}`);
   console.log(`Support chat proxy -> http://${SUPPORT_TARGET_HOST}:${SUPPORT_TARGET_PORT}`);
   console.log(`OCR proxy -> http://${OCR_TARGET_HOST}:${OCR_TARGET_PORT}/api/recognize/*`);
   console.log(`MinerU proxy -> http://${MINERU_TARGET_HOST}:${MINERU_TARGET_PORT}`);

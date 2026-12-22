@@ -39,6 +39,21 @@ const findButtonByText = (container, text) => (
   [...container.querySelectorAll('button')].find(button => button.textContent.includes(text))
 );
 
+test('page rotation controls live in the toolbar and forward the angle', () => {
+  const onChange = jest.fn();
+  const {container, cleanup} = renderToolbar({pageRotationState: {angle: 15, disabled: false, onChange}});
+  try {
+    const group = container.querySelector('[aria-label="页面旋转"]');
+    expect(group).not.toBeNull();
+    act(() => group.querySelector('[aria-label="向左旋转90°"]').click());
+    expect(onChange).toHaveBeenLastCalledWith(-75);
+    act(() => group.querySelector('[aria-label="向右旋转90°"]').click());
+    expect(onChange).toHaveBeenLastCalledWith(105);
+    act(() => group.querySelector('[aria-label="旋转复位"]').click());
+    expect(onChange).toHaveBeenLastCalledWith(0);
+  } finally {cleanup();}
+});
+
 test('common tools stay visible without a collapse toggle and auxiliary tools remain collapsible', () => {
   const { container, cleanup } = renderToolbar();
   const commonToggle = findButtonByText(container, '常用工具');

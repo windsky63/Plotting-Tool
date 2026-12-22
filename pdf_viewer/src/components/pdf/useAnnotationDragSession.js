@@ -1,3 +1,4 @@
+import {getViewRotation, rotateVector} from '../../utils/pageViewRotation';
 import { useLayoutEffect, useRef } from 'react';
 
 // Pointer-rate changes stay outside the document/React parent state. The page
@@ -36,8 +37,11 @@ export function useAnnotationDragSession(options) {
       if (!pointer) return [];
       const rect = initial.containerRef.current?.getBoundingClientRect();
       if (!rect || !(initial.scale > 0)) return [];
-      const dx = (pointer.x - rect.left - initial.annotationDragStart.x) / initial.scale;
-      const dy = (pointer.y - rect.top - initial.annotationDragStart.y) / initial.scale;
+      const page = initial.containerRef.current?.querySelector?.(`[data-page-number="${source.page || initial.currentPage}"][data-view-rotation]`);
+      const delta = rotateVector(pointer.x - rect.left - initial.annotationDragStart.x,
+        pointer.y - rect.top - initial.annotationDragStart.y, -getViewRotation(page));
+      const dx = delta.x / initial.scale;
+      const dy = delta.y / initial.scale;
       if (!Number.isFinite(dx) || !Number.isFinite(dy)) return [];
       return originals.map(annotation => {
         const start = group ? initial.multiAnnotationStartPositions[annotation.id] : initial.annotationStartPos;

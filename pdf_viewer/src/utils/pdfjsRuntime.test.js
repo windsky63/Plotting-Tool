@@ -1,4 +1,21 @@
-import { configurePdfJsRuntime, getPdfJsRuntimeInfo } from './pdfjsRuntime';
+import { configurePdfJsRuntime, getPdfJsRuntimeInfo, getPdfJsDocumentOptions } from './pdfjsRuntime';
+
+test.each(['https://example.com/luotu/index.html', 'file:///C:/luotu/build/index.html'])(
+  'resolves decoder assets beside the app at %s', base => {
+    const previous = process.env.PUBLIC_URL;
+    const baseElement = document.createElement('base');
+    baseElement.href = base;
+    document.head.appendChild(baseElement);
+    process.env.PUBLIC_URL = '.';
+    try {
+      expect(getPdfJsDocumentOptions().wasmUrl).toBe(new URL('pdfjs-6.3.289/wasm/', base).href);
+    } finally {
+      baseElement.remove();
+      if (previous === undefined) delete process.env.PUBLIC_URL;
+      else process.env.PUBLIC_URL = previous;
+    }
+  }
+);
 
 describe('PDF.js runtime configuration', () => {
   test('configures a versioned ESM worker and exposes diagnostics', () => {

@@ -1,3 +1,4 @@
+import {clientToPageView, pageViewToClient, getViewRotation, getUnrotatedSize} from './pageViewRotation';
 /**
  * OCR工具函数模块 - 提供OCR相关的坐标转换、几何计算等工具函数
  */
@@ -78,6 +79,17 @@ export class OCRUtils {
       internalHeight = rect.height;
       scaleX = 1;
       scaleY = 1;
+    }
+
+    if (getViewRotation(targetElement)) {
+      const size = getUnrotatedSize(targetElement);
+      rect = {...rect, left: rect.left, top: rect.top, width: size.width, height: size.height};
+      if (!canvas && !snapshot) {
+        internalWidth = size.width;
+        internalHeight = size.height;
+      }
+      scaleX = size.width / internalWidth;
+      scaleY = size.height / internalHeight;
     }
 
     return { 
@@ -188,8 +200,9 @@ export class OCRUtils {
     if (!geo) return null;
     
     const { element, rect, scaleX, scaleY } = geo;
-    const relativeX = clientX - rect.left;
-    const relativeY = clientY - rect.top;
+    const point = clientToPageView(element, clientX, clientY);
+    const relativeX = point.x;
+    const relativeY = point.y;
     
     // 检查鼠标是否在Canvas显示区域内
     if (relativeX < 0 || relativeY < 0 || relativeX > rect.width || relativeY > rect.height) {
@@ -215,11 +228,8 @@ export class OCRUtils {
     const geo = this.getCanvasGeometry();
     if (!geo) return null;
     
-    const { rect, scaleX, scaleY } = geo;
-    return {
-      x: rect.left + (canvasX * scaleX),
-      y: rect.top + (canvasY * scaleY)
-    };
+    const { element, scaleX, scaleY } = geo;
+    return pageViewToClient(element, canvasX * scaleX, canvasY * scaleY);
   }
 
   /**
@@ -250,6 +260,19 @@ export class OCRUtils {
     if (!canvasGeometry) return [];
     
     const rect = canvasGeometry.rect;
+
+    if (getViewRotation(canvasGeometry.element)) {
+      const handle = (x, y) => {
+        const point = pageViewToClient(canvasGeometry.element, x * rect.width, y * rect.height);
+        return {x: point.x - 4, y: point.y - 4, width: 8, height: 8};
+      };
+      return {
+        tl: handle(region.x, region.y),
+        tr: handle(region.x + region.width, region.y),
+        bl: handle(region.x, region.y + region.height),
+        br: handle(region.x + region.width, region.y + region.height),
+      };
+    }
     
     // 将相对坐标转换为屏幕坐标
     const screenX = rect.left + (region.x * rect.width);

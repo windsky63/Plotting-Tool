@@ -19,6 +19,5 @@ netsh advfirewall firewall add rule name="Luotu Support Chat 8788" dir=in action
 
 echo.
 echo Firewall rules installed for private networks.
-echo Port 8789 remains local-only and is not opened.
 pause
 endlocal

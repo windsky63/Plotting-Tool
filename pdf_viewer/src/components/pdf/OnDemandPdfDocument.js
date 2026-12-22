@@ -2,6 +2,7 @@ import React, {createContext, useContext, useEffect, useRef, useState} from 'rea
 import {Document, Page, pdfjs} from 'react-pdf';
 import {createOnDemandPdfDocument} from '../../utils/onDemandPdfDocument';
 import {REMOTE_PAGE_FALLBACK_MS} from '../../utils/remotePageLoading';
+import {getPdfJsDocumentOptions} from '../../utils/pdfjsRuntime';
 
 const OnDemandContext = createContext(null);
 
@@ -18,7 +19,7 @@ function DirectPdfDocument({file, onLoadSuccess, onLoadError, children, loading,
     const load = async () => {
       let source = {data: new Uint8Array(await file.arrayBuffer())};
       if (!live) return;
-      task = pdfjs.getDocument(source);
+      task = pdfjs.getDocument({...getPdfJsDocumentOptions(), ...source});
       source = null;
       task.onPassword = (updatePassword, reason) => updatePassword(window.prompt(
         reason === 2 ? '密码错误，请重新输入 PDF 密码' : '请输入 PDF 密码'
@@ -92,7 +93,9 @@ function BrowserDocument({file, knownPageCount, eager, onLoadSuccess, onLoadErro
   </div>;
 }
 
+const documentOptions = getPdfJsDocumentOptions();
+
 export function OnDemandPdfDocument({enabled, direct = false, knownPageCount, eager, ...props}) {
   if (direct) return <DirectPdfDocument {...props} />;
-  return enabled ? <BrowserDocument {...props} knownPageCount={knownPageCount} eager={eager} /> : <Document {...props} />;
+  return enabled ? <BrowserDocument {...props} knownPageCount={knownPageCount} eager={eager} /> : <Document {...props} options={documentOptions} />;
 }

@@ -1,3 +1,6 @@
+import PageContainer from './pdf/RotatablePageContainer';
+import usePageRotationShortcuts from '../hooks/usePageRotationShortcuts';
+import {clientToPageView, getViewRotation, normalizeViewRotation} from '../utils/pageViewRotation';
 import CachedPdfCanvasPage from './pdf/CachedPdfCanvasPage';
 import { summarizeBatchText } from '../utils/batchTextStore';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
@@ -10,7 +13,6 @@ import { Spin, Alert, Empty, message, Modal, Input, Button, Table, Drawer, Selec
 import {
   ViewerContainer,
   PageViewport,
-  PageContainer,
   AnnotationLayer,
   LoadingContainer,
   EmptyContainer,
@@ -122,7 +124,7 @@ import {
 import { touchBoundedMapEntry, touchExistingMapEntry } from '../utils/boundedLruCache';
 import { REMOTE_PAGE_FALLBACK_MS, startRemotePageLoading } from '../utils/remotePageLoading';
 import { retainNearbyPageVectors } from '../utils/nearbyPageVectors';
-import { configurePdfJsRuntime, PDFJS_WORKER_FILE } from '../utils/pdfjsRuntime';
+import { configurePdfJsRuntime, PDFJS_WORKER_FILE, getPdfJsDocumentOptions } from '../utils/pdfjsRuntime';
 import {
   getCanvasDevicePixelRatio,
   getCanvasPerformanceProfile
@@ -228,7 +230,8 @@ const PDFViewer = ({
   onPdfPointerPositionChange,
   debugButtonsContainerRef, // 新增：调试按钮容器的ref，用于Portal渲染
   pageCacheStatusContainerRef,
-  onWeldAdjustmentStateChange
+  onWeldAdjustmentStateChange,
+  onPageRotationStateChange
 }) => {
   // App remounts the viewer on a mode change so old decodes, workers and
   // requests are released before the selected renderer takes over.
@@ -278,6 +281,14 @@ const PDFViewer = ({
     onPageSizeChange
   });
   const containerRef = useRef(null);
+  const [pageViewRotations, setPageViewRotations] = useState({});
+  useEffect(() => { setPageViewRotations({}); }, [file]);
+  const currentViewRotation = pageViewRotations[Number(currentPage)] || 0;
+  const changeViewRotation = useCallback(angle => {
+    const normalized = normalizeViewRotation(angle);
+    setPageViewRotations(previous => ({...previous, [Number(currentPage)]: normalized > 180 ? normalized - 360 : normalized}));
+    setViewOffset({x: 0, y: 0});
+  }, [currentPage]);
   const wheelThrottleRef = useRef(null); // 滚轮事件节流引用
   const pdfPointerFrameRef = useRef(null);
   const latestPdfPointerRef = useRef(null);
@@ -3176,9 +3187,9 @@ const PDFViewer = ({
     e.stopPropagation();
     
     // 获取相对于 AnnotationLayer 的坐标（与标注创建时相同的坐标系统）
-    const rect = e.currentTarget.getBoundingClientRect();
-    const pageX = (e.clientX - rect.left) / scale;
-    const pageY = (e.clientY - rect.top) / scale;
+    const point = clientToPageView(e.currentTarget, e.clientX, e.clientY);
+    const pageX = point.x / scale;
+    const pageY = point.y / scale;
     
     console.log('📍 开始选择区域:', { pageX, pageY, scale });
     
@@ -3198,9 +3209,9 @@ const PDFViewer = ({
     e.stopPropagation();
     
     // 使用与标注创建时相同的坐标系统
-    const rect = e.currentTarget.getBoundingClientRect();
-    const pageX = (e.clientX - rect.left) / scale;
-    const pageY = (e.clientY - rect.top) / scale;
+    const point = clientToPageView(e.currentTarget, e.clientX, e.clientY);
+    const pageX = point.x / scale;
+    const pageY = point.y / scale;
     
     console.log('🖱️ 区域选择移动:', { pageX, pageY });
     
@@ -5176,7 +5187,7 @@ const PDFViewer = ({
   // OCR工具类实例
   const ocrUtilsInstance = useMemo(() => 
     new OCRUtils(pageRefsRef, currentPage, scale, pageObjectsRef), 
-    [pageRefsRef, currentPage, scale, pageObjectsRef]
+    [pageRefsRef, currentPage, scale, pageObjectsRef, currentViewRotation]
   );
 
   // 扩展OCR工具对象（兼容旧代码调用方式）
@@ -5306,6 +5317,12 @@ const PDFViewer = ({
   }, [hookDraggingAnnotation]);
 
   pdfGestureActiveRef.current = isDragging || Boolean(hookDraggingAnnotation);
+  const pageRotationDisabled = !file || Boolean(hookDraggingAnnotation || isDrawing || window.electronPrintMode);
+  usePageRotationShortcuts({angle: currentViewRotation, disabled: pageRotationDisabled, onChange: changeViewRotation});
+  useEffect(() => {
+    onPageRotationStateChange?.({angle: currentViewRotation, disabled: pageRotationDisabled, onChange: changeViewRotation});
+  }, [currentViewRotation, pageRotationDisabled, changeViewRotation, onPageRotationStateChange]);
+  useEffect(() => () => onPageRotationStateChange?.({angle: 0, disabled: true}), [onPageRotationStateChange]);
 
   // 使用PDF事件处理器Hook
   const {
@@ -5384,7 +5401,8 @@ const PDFViewer = ({
     const { id, startClientX, startRelativeX, actualWidth, scaleX } = draggingSplitLine;
 
     const onMouseMove = (e) => {
-      const deltaClient = e.clientX - startClientX;
+      const geo = ocrUtils.getCanvasGeometry();
+      const deltaClient = geo ? clientToPageView(geo.element, e.clientX, e.clientY).x - startClientX : 0;
       const deltaRelative = (deltaClient / scaleX) / actualWidth;
       let newX = startRelativeX + deltaRelative;
 
@@ -10868,7 +10886,7 @@ const PDFViewer = ({
 
     try {
       setCompareProcessing(true);
-      const sourcePdf = await pdfjs.getDocument({ data: compareSourceFile.arrayBuffer.slice(0) }).promise;
+      const sourcePdf = await pdfjs.getDocument({ ...getPdfJsDocumentOptions(), data: compareSourceFile.arrayBuffer.slice(0) }).promise;
       const [sourceVectors, detectedTargetWelds] = await Promise.all([
         detectSourcePageVectorsForCompare(sourcePdf, sourcePage, compareSourceFile.file),
         ensureTargetPageWeldsForCompare(targetPage)
@@ -11683,8 +11701,8 @@ const PDFViewer = ({
         if (!isInsidePage) continue;
         onPdfPointerPositionChange({
           page: Number(pageNumberText),
-          x: (pointer.clientX - rect.left) / scale,
-          y: (pointer.clientY - rect.top) / scale
+          x: clientToPageView(pageElement, pointer.clientX, pointer.clientY).x / scale,
+          y: clientToPageView(pageElement, pointer.clientX, pointer.clientY).y / scale
         });
         return;
       }
@@ -12029,7 +12047,7 @@ const PDFViewer = ({
           $isDragging={isDragging}
           data-pdf-image-first-loading="true"
         >
-          <PageContainer data-page-number={Number(currentPage) || 1}>
+          <PageContainer viewRotation={currentViewRotation} data-page-number={Number(currentPage) || 1}>
             <img
               src={activeDisplayedPageSnapshot.url}
               data-pdf-page-snapshot="true"
@@ -12377,6 +12395,7 @@ const PDFViewer = ({
                   const isActivePage = Number(pageNumber) === Number(currentPage);
                   return (
                 <PageContainer
+                  viewRotation={isActivePage ? (pageViewRotations[pageNumber] || 0) : 0}
                   key={`single-page-${pageNumber}`}
                   ref={isActivePage ? createPageRefCallback(pageNumber) : undefined}
                   data-page-number={pageNumber}
@@ -12752,6 +12771,7 @@ const PDFViewer = ({
                 
                 return (
                   <PageContainer
+                    viewRotation={pageViewRotations[pageNumber] || 0}
                     key={`page-${pageNumber}`}
                     ref={createPageRefCallback(pageNumber)}
                     data-page-number={pageNumber}
@@ -13150,7 +13170,7 @@ const PDFViewer = ({
                   const aw = geo.internalWidth || geo.rect.width;
                   setDraggingSplitLine({
                     id: splitLine.id,
-                    startClientX: e.clientX,
+                    startClientX: clientToPageView(geo.element, e.clientX, e.clientY).x,
                     startRelativeX: splitLine.x,
                     actualWidth: aw,
                     scaleX: geo.scaleX,
@@ -13256,11 +13276,19 @@ const PDFViewer = ({
         renderSmallArea(globalScaffoldArea, 'scaffold-area', '#52c41a', '支架');
         renderSmallArea(globalWeldRecognitionArea, 'weld-recognition-area', '#ff4d4f', '焊点识别');
         
-        return (
-          <div key={renderKey}>
+        const geometry = ocrUtils.getCanvasGeometry();
+        const angle = getViewRotation(geometry?.element);
+        if (angle) {
+          const actual = geometry.element.getBoundingClientRect();
+          const original = geometry.rect;
+          return createPortal(<div key={renderKey} style={{position: 'fixed', inset: 0,
+            pointerEvents: 'none', zIndex: 998,
+            transformOrigin: `${original.left + original.width / 2}px ${original.top + original.height / 2}px`,
+            transform: `translate(${(actual.width - original.width) / 2}px, ${(actual.height - original.height) / 2}px) rotate(${angle}deg)`}}>
             {overlays}
-          </div>
-        );
+          </div>, document.body);
+        }
+        return <div key={renderKey}>{overlays}</div>;
       })()}
       
 

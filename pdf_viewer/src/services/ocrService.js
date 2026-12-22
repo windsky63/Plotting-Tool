@@ -76,6 +76,7 @@ class OCRService {
 
   isSameOriginProxyRuntime() {
     if (typeof window === 'undefined' || isElectron()) return false;
+    if (this.forceSameOriginProxy) return true;
     const host = window.location?.hostname;
     if (!host) return false;
     return !['localhost', '127.0.0.1', '0.0.0.0', '::1'].includes(host);
@@ -135,6 +136,7 @@ class OCRService {
 
     try {
       const config = await configAdapter.getConfig();
+      this.forceSameOriginProxy = config.ocr_use_same_origin_proxy === true;
       const configured = config?.mineru_base_url || config?.mineruBaseUrl;
       if (configured) {
         return resolveLoopbackHost(String(configured).replace(/\/+$/, ''));

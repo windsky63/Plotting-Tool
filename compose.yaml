@@ -1,0 +1,33 @@
+name: luotu
+services:
+  web:
+    build:
+      context: .
+      target: web
+    ports:
+      - "${WEB_PORT:-3005}:3005"
+    environment:
+      OCR_TARGET_HOST: ${OCR_TARGET_HOST:-host.docker.internal}
+      OCR_TARGET_PORT: ${OCR_TARGET_PORT:-8766}
+      MINERU_TARGET_HOST: ${MINERU_TARGET_HOST:-host.docker.internal}
+      MINERU_TARGET_PORT: ${MINERU_TARGET_PORT:-8081}
+      WELD_AI_TARGET_HOST: ${WELD_AI_TARGET_HOST:-host.docker.internal}
+      WELD_AI_TARGET_PORT: ${WELD_AI_TARGET_PORT:-8767}
+      SUPPORT_TARGET_HOST: ${SUPPORT_TARGET_HOST:-host.docker.internal}
+      SUPPORT_TARGET_PORT: ${SUPPORT_TARGET_PORT:-8788}
+      ERP_SSO_SECRET: ${ERP_SSO_SECRET:?Set ERP_SSO_SECRET in .env}
+      H3YUN_ENGINE_CODE: ${H3YUN_ENGINE_CODE:-}
+      H3YUN_ENGINE_SECRET: ${H3YUN_ENGINE_SECRET:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - runtime:/app/runtime
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3005/api/pdf-export/optimize/status').then(async r=>{if(!r.ok || !(await r.json()).available)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+    init: true
+    restart: unless-stopped
+volumes:
+  runtime:

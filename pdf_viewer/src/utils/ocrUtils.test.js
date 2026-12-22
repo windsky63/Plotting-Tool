@@ -1,6 +1,30 @@
 import { OCRUtils } from './ocrUtils';
 
 describe('OCRUtils cached PDF snapshot geometry', () => {
+  test('maps rotated snapshot selection to its original image pixels', () => {
+    const page = document.createElement('div');
+    page.dataset.viewRotation = '90';
+    const image = document.createElement('img');
+    image.dataset.pdfPageSnapshot = 'true';
+    Object.defineProperties(image, {
+      naturalWidth: {value: 1600}, naturalHeight: {value: 2400},
+      offsetWidth: {value: 800}, offsetHeight: {value: 1200},
+    });
+    image.getBoundingClientRect = () => ({left: 100, top: 50, width: 1200, height: 800});
+    page.append(image);
+    const utils = new OCRUtils({current: {1: page}}, 1, 1, {current: new Map()});
+    expect(utils.getViewportGeometry().scaleX).toBe(0.5);
+    const client = utils.canvasToClient(200, 400);
+    expect(client.x).toBeCloseTo(1100);
+    expect(client.y).toBeCloseTo(150);
+    const point = utils.clientToCanvas(client.x, client.y);
+    expect(point.x).toBeCloseTo(200);
+    expect(point.y).toBeCloseTo(400);
+    expect(utils.clientToCanvas(99, 49)).toBeNull();
+    const handles = utils.getResizeHandles({x: 0, y: 0, width: 1, height: 1});
+    expect(handles.tl.x).toBeCloseTo(1296);
+    expect(handles.tl.y).toBeCloseTo(46);
+  });
   test('uses the snapshot image instead of an annotation SVG', () => {
     const page = document.createElement('div');
     const snapshot = document.createElement('img');

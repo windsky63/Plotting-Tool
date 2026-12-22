@@ -48,6 +48,8 @@ const ShortcutHelp = ({ variant = 'floating' }) => {
   const [visible, setVisible] = useState(false);
 
   const shortcuts = [
+    {key: 'rotate-left', category: '图纸旋转', shortcut: ['Alt', 'Q'], description: '当前页向左旋转90°'},
+    {key: 'rotate-right', category: '图纸旋转', shortcut: ['Alt', 'E'], description: '当前页向右旋转90°'},
     {
       key: '1',
       category: '模式切换',

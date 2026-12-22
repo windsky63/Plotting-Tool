@@ -52,6 +52,7 @@ import {
 import styled from 'styled-components';
 import SupportAssistant from './SupportAssistant';
 import ShortcutHelp from './ShortcutHelp';
+import PageRotationControls from './PageRotationControls';
 
 const TOOLBAR_LAYOUT_HEIGHT = 56;
 const TOOLBAR_CONTROL_HEIGHT = 32;
@@ -291,6 +292,7 @@ const Toolbar = ({
   scale = 1.0,
   onPageChange,
   onScaleChange,
+  pageRotationState,
   onFileSelect,
 
   onSearch,
@@ -962,6 +964,10 @@ const Toolbar = ({
         </Tooltip>
 
       </ZoomControls>
+
+      <ToolbarSection>
+        <PageRotationControls {...pageRotationState} />
+      </ToolbarSection>
 
       <Divider type="vertical" />
 

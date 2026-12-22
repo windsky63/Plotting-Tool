@@ -2,6 +2,12 @@ let runtimeInfo = { apiVersion: '', workerSrc: '' };
 
 export const PDFJS_VERSION = '6.3.289';
 export const PDFJS_WORKER_FILE = `pdf.worker-${PDFJS_VERSION}.min.mjs`;
+export const PDFJS_WASM_DIRECTORY = `pdfjs-${PDFJS_VERSION}/wasm/`;
+
+// Resolve against the app URL so HTTP subpaths and Electron file URLs both work.
+export const getPdfJsDocumentOptions = () => ({
+  wasmUrl: new URL(`${process.env.PUBLIC_URL || '.'}/${PDFJS_WASM_DIRECTORY}`, document.baseURI).href,
+});
 
 export const configurePdfJsRuntime = (pdfjsApi, workerSrc) => {
   const assetPath = String(workerSrc || '').split(/[?#]/, 1)[0];

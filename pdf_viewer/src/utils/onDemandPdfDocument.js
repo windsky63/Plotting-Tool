@@ -1,3 +1,5 @@
+import {getPdfJsDocumentOptions} from './pdfjsRuntime';
+
 // Own PDF.js directly: React-PDF's Document source cache otherwise retains a
 // full ArrayBuffer in addition to the buffer transferred to the PDF.js worker.
 export function createOnDemandPdfDocument({file, pdfjs, onReady = () => {}, onState = () => {}, idleMs = 60000}) {
@@ -21,7 +23,7 @@ export function createOnDemandPdfDocument({file, pdfjs, onReady = () => {}, onSt
           check();
           source = {data: new Uint8Array(bytes)};
         } else source = file;
-        task = pdfjs.getDocument(source);
+        task = pdfjs.getDocument({...getPdfJsDocumentOptions(), ...(typeof source === 'string' ? {url: source} : source)});
         task.onPassword = (updatePassword, reason) => updatePassword(window.prompt(
           reason === 2 ? '密码错误，请重新输入 PDF 密码' : '请输入 PDF 密码'
         ));

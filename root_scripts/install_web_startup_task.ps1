@@ -39,7 +39,7 @@ Register-ScheduledTask `
     -Trigger $trigger `
     -Principal $principal `
     -Settings $settings `
-    -Description 'Starts Luotu production 3005, IDF tool 3006, autosave 8789 and support assistant 8788 at Windows startup.' `
+    -Description 'Starts Luotu production 3005, IDF tool 3006, support assistant 8788 at Windows startup.' `
     -Force | Out-Null
 
 $registeredTask = Get-ScheduledTask -TaskName $taskName -ErrorAction Stop

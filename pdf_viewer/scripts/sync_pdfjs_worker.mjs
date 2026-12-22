@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, readFileSync } from 'node:fs';
+import { copyFileSync, cpSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const expectedVersion = '6.3.289';
@@ -15,4 +15,6 @@ assert.equal(
 );
 
 copyFileSync(sourcePath, targetPath);
+cpSync(new URL('../node_modules/pdfjs-dist/wasm/', import.meta.url),
+  new URL(`../public/pdfjs-${expectedVersion}/wasm/`, import.meta.url), {recursive: true});
 console.log(`synced pdfjs-dist ${installed.version} worker to public/pdf.worker-${expectedVersion}.min.mjs`);

@@ -1,0 +1,17 @@
+# Only application sources enter the build context (no models, PDFs or secrets).
+**
+!Dockerfile
+!docker/
+!docker/app-config.json
+!pdf_viewer/
+!pdf_viewer/package.json
+!pdf_viewer/package-lock.json
+!pdf_viewer/src/
+!pdf_viewer/src/**
+!pdf_viewer/public/
+!pdf_viewer/public/**
+!pdf_viewer/scripts/
+!pdf_viewer/scripts/*.js
+!pdf_viewer/scripts/*.mjs
+!pdf_viewer/scripts/*.py
+pdf_viewer/public/app-config.json

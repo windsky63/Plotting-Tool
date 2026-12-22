@@ -26,6 +26,7 @@ test('concurrent requests share one buffer and PDF task; retained page handles r
   const [page] = await Promise.all([f.doc.getPage(1), f.doc.getPage(2)]);
   expect(f.file.arrayBuffer).toHaveBeenCalledTimes(1);
   expect(f.pdfjs.getDocument.mock.calls[0][0].data).toBeInstanceOf(Uint8Array);
+  expect(f.pdfjs.getDocument.mock.calls[0][0].wasmUrl).toMatch(/\/pdfjs-6\.3\.289\/wasm\/$/);
   Object.defineProperty(page, 'width', {get() {return this.getViewport({scale: 2}).width;}});
   expect(page.width).toBe(1200);
   await f.doc.release(); expect(f.tasks[0].destroy).toHaveBeenCalledTimes(1);

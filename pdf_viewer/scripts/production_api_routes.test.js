@@ -41,6 +41,31 @@ for (const entry of ['prod_server_with_autosave_proxy.js']) {
         child.once('exit', () => { clearTimeout(timer); reject(Error(logs)); });
       });
       const base = `http://127.0.0.1:${port}`;
+      const html = await (await fetch(base + '/admin')).text();
+      const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+      const vm = require('node:vm');
+      new vm.Script(script);
+      const pager = { querySelectorAll: () => [], querySelector: () => ({}) };
+      const context = vm.createContext({ el: () => pager });
+      vm.runInContext(script.slice(script.indexOf('const pageStates'), script.indexOf('const resetPages')), context);
+      assert.equal(vm.runInContext("paginate('test', Array.from({length:25}, (_, i) => i)).length", context), 10);
+      assert.equal(vm.runInContext("pageStates.test.page = 3; paginate('test', Array.from({length:25}, (_, i) => i))[0]", context), 20);
+      assert.equal(vm.runInContext("paginate('test', [1,2]).length", context), 2);
+      assert.equal(vm.runInContext('pageStates.test.page', context), 1);
+      assert.equal(vm.runInContext("paginate('test', []).length", context), 0);
+      const token = html.match(/'X-Update-Token': '([^']+)'/)[1];
+      const noticeUrl = base + '/api/admin/update-notice';
+      assert.equal((await fetch(noticeUrl, { method: 'POST' })).status, 403);
+      const controller = new AbortController();
+      const stream = await fetch(base + '/api/update-notices/stream', { signal: controller.signal });
+      const reader = stream.body.getReader();
+      await reader.read();
+      const sent = await fetch(noticeUrl, { method: 'POST', headers: {
+        'Content-Type': 'application/json', 'X-Update-Token': token
+      }, body: JSON.stringify({ message: 'Update soon' }) });
+      assert.equal((await sent.json()).connections, 1);
+      assert.match(new TextDecoder().decode((await reader.read()).value), /Update soon/);
+      controller.abort();
       const status = await fetch(base + '/api/pdf-export/optimize/status');
       assert.equal(status.status, 200);
       assert.match(status.headers.get('content-type'), /application\/json/);

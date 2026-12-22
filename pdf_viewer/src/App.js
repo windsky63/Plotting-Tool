@@ -1,4 +1,5 @@
 import { createManualAnnotation } from "./utils/createManualAnnotation";
+import useUpdateNotices from './hooks/useUpdateNotices';
 import useWorkspaceShortcuts from './hooks/workspace/useWorkspaceShortcuts';
 import usePdfSaveExport from './hooks/workspace/usePdfSaveExport';
 import usePdfDocumentOpening from './hooks/workspace/usePdfDocumentOpening';
@@ -118,6 +119,7 @@ class RulesPanelErrorBoundary extends React.Component {
 
 // 内部App组件，可以使用OCR Context
 function AppContent() {
+  useUpdateNotices();
   // 使用OCR Context
   const ocrContext = useOCRContext();
   const { handleBatchOCR } = ocrContext;
@@ -446,6 +448,7 @@ function AppContent() {
   // 标注相关状态
   const [annotationMode, setAnnotationMode] = useState(false);
   const [batchSequenceDraftState, setBatchSequenceDraftState] = useState(null);
+  const [pageRotationToolbarState, setPageRotationToolbarState] = useState({angle: 0, disabled: true});
   const [weldAdjustmentToolbarState, setWeldAdjustmentToolbarState] = useState({
     available: false,
     mode: 'idle',
@@ -903,6 +906,7 @@ function AppContent() {
   const [selectedH3ProjectValue, setSelectedH3ProjectValue] = useState('');
   const [manualH3ProjectName, setManualH3ProjectName] = useState('');
   const [h3ProjectSelectorVisible, setH3ProjectSelectorVisible] = useState(false);
+  const [h3ProjectLoadError, setH3ProjectLoadError] = useState('');
   const h3ProjectSelectResolverRef = useRef(null);
   const filteredH3ProjectOptions = useMemo(() => {
     const keyword = manualH3ProjectName.trim().toLowerCase();
@@ -1703,6 +1707,7 @@ function AppContent() {
 
   const loadH3ProjectOptions = useCallback(async () => {
     setH3ProjectsLoading(true);
+    setH3ProjectLoadError('');
     try {
       const result = await requestH3yunProxy({
         url: 'https://www.h3yun.com/OpenApi/Invoke',
@@ -1743,7 +1748,7 @@ function AppContent() {
       }
     } catch (error) {
       console.error('加载氚云项目基础库失败:', error);
-      message.warning(`加载氚云项目失败: ${error.message}`);
+      setH3ProjectLoadError(`加载氚云项目失败：${error.message}。请在下方手动输入项目名称，然后点击“确认并打开 PDF”。`);
     } finally {
       setH3ProjectsLoading(false);
     }
@@ -2583,6 +2588,7 @@ function AppContent() {
           currentPage={currentPage}
           totalPages={totalPages}
           scale={scale}
+          pageRotationState={pageRotationToolbarState}
           onPageChange={handlePageChange}
           onScaleChange={handleScaleChange}
           onFileSelect={handleOpenPDFClick}
@@ -2751,6 +2757,7 @@ function AppContent() {
                 debugButtonsContainerRef={debugButtonsContainerRef}
                 pageCacheStatusContainerRef={!isElectron() ? pageCacheStatusContainerRef : undefined}
                 onWeldAdjustmentStateChange={setWeldAdjustmentToolbarState}
+                onPageRotationStateChange={setPageRotationToolbarState}
               />
             )}
 
@@ -2850,14 +2857,16 @@ function AppContent() {
             open={h3ProjectSelectorVisible}
             onOk={handleConfirmH3ProjectSelection}
             onCancel={handleCancelH3ProjectSelection}
-            okText="确认并打开PDF"
+            okText="确认并打开 PDF"
             cancelText="取消"
-            confirmLoading={h3ProjectsLoading}
             destroyOnClose
             width={520}
           >
             <div style={{ lineHeight: 1.8 }}>
-              <p>请先选择项目，再继续打开PDF。</p>
+              <p>请选择项目，也可手动输入项目名称后打开 PDF。</p>
+              {h3ProjectLoadError && (
+                <p role="alert" style={{ color: '#ad6800' }}>{h3ProjectLoadError}</p>
+              )}
               <select
                 value={selectedH3ProjectValue}
                 onChange={event => {

@@ -1,3 +1,4 @@
+import {getViewRotation, getUnrotatedSize} from '../../utils/pageViewRotation';
 import Tooltip from '../ControlTooltip';
 ﻿/**
  * OCR缁撴灉鍙鍖栫粍浠? * 鐢ㄤ簬鍦≒DF椤甸潰涓婃樉绀鸿瘑鍒粨鏋滅殑鐭╁舰妗? */
@@ -501,6 +502,13 @@ const OCRResultVisualization = ({
         width: cr.width,
         height: cr.height
       };
+      if (getViewRotation(canvas)) {
+        const size = getUnrotatedSize(canvas);
+        next.left = canvas.offsetLeft;
+        next.top = canvas.offsetTop;
+        next.width = size.width;
+        next.height = size.height;
+      }
       const prev = overlayRect;
       const diff = Math.abs(next.left - prev.left) + Math.abs(next.top - prev.top) + Math.abs(next.width - prev.width) + Math.abs(next.height - prev.height);
       if (diff > 0.5) setOverlayRect(next);
