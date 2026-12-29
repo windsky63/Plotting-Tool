@@ -15,6 +15,7 @@ def main():
         'root_scripts/package_docker.py',
         'pdf_viewer/package.json', 'pdf_viewer/package-lock.json',
         'pdf_viewer/scripts/prod_server_with_autosave_proxy.js',
+        'pdf_viewer/scripts/accounts.js', 'pdf_viewer/scripts/login_page.js',
         'pdf_viewer/scripts/pdf_page_cache_service.js',
         'pdf_viewer/scripts/pdf_export_optimizer.js',
         'pdf_viewer/scripts/audit_document_annotation_stats.js',

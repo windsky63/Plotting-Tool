@@ -49,3 +49,24 @@ docker compose down
 ## 验证范围
 
 本次已验证 Compose 配置和 Node 生产接口测试，并执行前端构建；当前机器 Docker Linux 引擎未运行，镜像构建、容器启动及外部服务联调仍需在引擎启动后验证。
+
+## Web 登录和账号管理
+
+有效的 ERP 跳转链接会自动登录。服务器校验 `access_token` 的签名和时间戳，清除令牌后保留其他链接参数。直接访问或使用过期链接时，已有有效会话的用户可以继续工作，其他用户需要输入独立账号和密码。用户可在“辅助工具”中选择“退出登录”。
+
+登录页开放自助注册。选择“注册账号”，填写账号、密码并确认密码，点击“注册并登录”即可进入原链接。每个来源地址每分钟最多提交 10 次注册请求。通过反向代理访问时，同一代理下的用户共享该限额。
+
+**访问范围**：任何能访问登录页的人都可注册并使用工作区和管理页（含审计统计、发布更新通知）。如仅供内部使用，请在网络入口限制访问范围。自助注册和管理员创建的账号共用同一账号库，重复注册不会覆盖密码。ERP 跳转仍由 ERP 验签。
+
+管理员也可以在仓库根目录执行以下命令创建账号或重置密码。将 `zhangsan` 替换为实际账号，每次按提示输入两遍密码。账号不区分大小写，密码长度为 10 至 256 位。系统不预设账号。
+
+```sh
+docker compose exec web node scripts/accounts.js create zhangsan
+docker compose exec web node scripts/accounts.js reset zhangsan
+```
+
+直接运行 Node 时，在 `pdf_viewer` 目录执行 `node scripts/accounts.js create zhangsan` 或 `node scripts/accounts.js reset zhangsan`。使用生产服务 `npm run serve-prod`，默认读取 `build_prod`。如使用 `npm run build` 的输出，请将环境变量 `STATIC_ROOT` 设为 `build`。开发服务器和 Electron 本地入口不经过此登录服务。
+
+- 升级前确认服务端环境变量 `ERP_SSO_SECRET` 与 ERP 一致。已移除源码中的默认密钥。直接运行 Node 时缺少密钥只允许密码登录，Compose 启动时要求填写密钥。正式环境请使用 HTTPS，反向代理应设置 `X-Forwarded-Proto: https`。
+- 账号文件包含随机盐和 scrypt 密码哈希，默认保存到 `runtime/auth`，Docker 使用已有持久卷。请限制该目录的访问权限并备份。密码重置后，原密码会话在下一次请求时失效。
+- 会话保存在单个 Node 进程内，服务重启后需重新登录或从 ERP 进入。默认会话期限为 30 天，刷新工作区会续期，可设置 `ERP_SSO_SESSION_TTL_SECONDS` 调整。

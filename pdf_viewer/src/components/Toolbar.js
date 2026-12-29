@@ -1682,6 +1682,25 @@ const Toolbar = ({
                 </Button>
               </Tooltip>
               <SupportAssistant variant="toolbar" />
+              {!isElectron() && process.env.NODE_ENV === 'production' && (
+                <Button onClick={() => Modal.confirm({
+                  title: '退出登录？',
+                  content: '请先保存当前图纸，退出后未保存的更改可能丢失。',
+                  okText: '退出登录',
+                  cancelText: '取消',
+                  async onOk() {
+                    try {
+                      const response = await fetch('/api/sso/logout', {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}'
+                      });
+                      if (!response.ok) throw new Error();
+                      window.location.replace('/');
+                    } catch {
+                      message.error('退出失败，请稍后重试');
+                    }
+                  }
+                })}>退出登录</Button>
+              )}
             </ToolbarSection>
           </ToolbarTierContent>
         </ToolbarTier>

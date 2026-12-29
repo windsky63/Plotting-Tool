@@ -9,7 +9,8 @@ import zipfile
 APP = Path(__file__).resolve().parents[1]
 REPO = APP.parent
 LABEL = '20261202-03-PDF优化接口与签名字段修复'
-BACKEND = ['prod_server_with_autosave_proxy.js', 'pdf_export_optimizer.js',
+BACKEND = ['prod_server_with_autosave_proxy.js',
+           'accounts.js', 'login_page.js', 'pdf_export_optimizer.js',
            'optimize_pdf_export.py', 'pdf_page_cache_service.js',
            'render_pdf_page_cache.py', 'audit_document_annotation_stats.js']
 EXCLUDED = {'app-config.json', 'app-config.example.json', 'cors-test.html',

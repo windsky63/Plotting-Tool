@@ -49,7 +49,10 @@ const MINERU_TARGET_HOST = process.env.MINERU_TARGET_HOST || '127.0.0.1';
 const MINERU_TARGET_PORT = Number(process.env.MINERU_TARGET_PORT || 8081);
 const WELD_AI_TARGET_HOST = process.env.WELD_AI_TARGET_HOST || '127.0.0.1';
 const WELD_AI_TARGET_PORT = Number(process.env.WELD_AI_TARGET_PORT || 8767);
-const ERP_SSO_SECRET = process.env.ERP_SSO_SECRET || '85plTxXe5pQWd5SndFATb6QKXv7Eqeaxkg_lb9DLcTPUPWvOMmoLGMdISOEguPrj';
+const accounts = require('./accounts');
+const loginPage = require('./login_page');
+const ERP_SSO_SECRET = process.env.ERP_SSO_SECRET;
+if (!ERP_SSO_SECRET) console.warn('未配置 ERP_SSO_SECRET，仅支持账号密码登录');
 const ERP_SSO_TOKEN_TTL_MS = Number(process.env.ERP_SSO_TOKEN_TTL_MS || 5 * 60 * 1000);
 const ERP_SSO_SESSION_TTL_SECONDS = Number(process.env.ERP_SSO_SESSION_TTL_SECONDS || 30 * 24 * 60 * 60);
 const ERP_SSO_COOKIE_NAME = process.env.ERP_SSO_COOKIE_NAME || 'luotu_erp_sso';
@@ -197,8 +200,6 @@ const getClientIp = req => {
   return req.socket?.remoteAddress || '';
 };
 
-const base64UrlEncode = value => Buffer.from(value, 'utf8').toString('base64url');
-
 const signSsoPayload = payloadText => crypto
   .createHmac('sha256', ERP_SSO_SECRET)
   .update(payloadText)
@@ -216,6 +217,7 @@ const verifyAccessToken = token => {
     throw new Error('access_token 格式无效');
   }
 
+  if (!ERP_SSO_SECRET) throw new Error('未配置 ERP 免登录');
   const expected = signSsoPayload(payloadText);
   if (!safeCompare(signature, expected)) {
     throw new Error('access_token 签名无效');
@@ -245,46 +247,102 @@ const verifyAccessToken = token => {
   };
 };
 
-const buildSsoSessionCookie = session => {
-  const payloadText = base64UrlEncode(JSON.stringify(session));
-  return `${payloadText}.${signSsoPayload(payloadText)}`;
-};
-
-const parseCookies = req => {
-  const cookies = {};
-  String(req.headers.cookie || '').split(';').forEach(part => {
-    const index = part.indexOf('=');
-    if (index < 0) return;
-    const key = part.slice(0, index).trim();
-    const value = part.slice(index + 1).trim();
-    if (key) {
-      cookies[key] = decodeURIComponent(value);
+// Opaque session IDs keep ERP access tokens separate from browser sessions.
+const sessions = new Map();
+const attempts = new Map();
+const sessionLifetime = ERP_SSO_SESSION_TTL_SECONDS * 1000;
+if (!Number.isFinite(sessionLifetime) || sessionLifetime <= 0 ||
+    !Number.isFinite(ERP_SSO_TOKEN_TTL_MS) || ERP_SSO_TOKEN_TTL_MS <= 0) {
+  throw Error('Invalid login TTL');
+}
+setInterval(() => {
+  for (const entries of [sessions, attempts]) {
+    for (const [key, entry] of entries) {
+      if (entry.expires <= Date.now()) entries.delete(key);
     }
-  });
-  return cookies;
+  }
+}, 60000).unref();
+
+const sessionId = req => {
+  const prefix = ERP_SSO_COOKIE_NAME + '=';
+  return (req.headers.cookie || '').split(';').map(part => part.trim())
+    .find(part => part.startsWith(prefix))?.slice(prefix.length);
 };
 
 const getSsoSessionFromRequest = req => {
-  const token = parseCookies(req)[ERP_SSO_COOKIE_NAME];
-  if (!token) return null;
+  const id = sessionId(req);
+  const session = sessions.get(id);
+  if (!session || session.expires <= Date.now()) return null;
   try {
-    const [payloadText, signature, extra] = token.split('.');
-    if (!payloadText || !signature || extra !== undefined) return null;
-    if (!safeCompare(signature, signSsoPayload(payloadText))) return null;
-    const session = JSON.parse(Buffer.from(payloadText, 'base64url').toString('utf8'));
-    if (!session.erpUser) return null;
-    return session;
+    if (accounts.isCurrent(session)) return session;
   } catch {
-    return null;
+    console.error('无法读取登录账号');
   }
+  sessions.delete(id);
+  return null;
 };
 
 const setSsoCookie = (res, session) => {
-  const cookieValue = encodeURIComponent(buildSsoSessionCookie(session));
-  res.setHeader(
-    'Set-Cookie',
-    `${ERP_SSO_COOKIE_NAME}=${cookieValue}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${ERP_SSO_SESSION_TTL_SECONDS}`
-  );
+  const id = session?.id || crypto.randomBytes(32).toString('hex');
+  if (session) {
+    session.id = id;
+    session.expires = Date.now() + sessionLifetime;
+    sessions.set(id, session);
+  }
+  const secure = res.req.socket.encrypted || res.req.headers['x-forwarded-proto'] === 'https';
+  res.setHeader('Set-Cookie',
+    `${ERP_SSO_COOKIE_NAME}=${session ? id : ''}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${session ? ERP_SSO_SESSION_TTL_SECONDS : 0}${secure ? '; Secure' : ''}`);
+};
+
+const handlePasswordRequest = async (req, res) => {
+  const reply = (status, error) => send(res, status, JSON.stringify({ ok: status < 300, error }), {
+    'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+  });
+  if (req.method !== 'POST') return reply(405, '请使用 POST');
+  if (!/^application\/json(?:;|$)/i.test(req.headers['content-type'] || '') ||
+      (req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin')) {
+    return reply(403, '请求来源或格式无效');
+  }
+  if (req.url === '/api/sso/logout') {
+    sessions.delete(sessionId(req));
+    setSsoCookie(res, null);
+    return reply(200);
+  }
+  let body;
+  try {
+    body = await readJsonBody(req, 4096);
+  } catch {
+    return reply(400, '提交数据无效');
+  }
+  // Limit registration by address, since every new account has a different name.
+  const registering = req.url === '/api/sso/register';
+  const name = typeof body?.username === 'string' ? body.username.trim().toLowerCase().slice(0, 64) : '';
+  const key = JSON.stringify([req.socket.remoteAddress, registering ? null : name]);
+  let limit = attempts.get(key);
+  if (!limit || limit.expires <= Date.now()) {
+    limit = { count: 0, expires: Date.now() + 60000 };
+    attempts.set(key, limit);
+  }
+  if (++limit.count > 10) return reply(429, '尝试次数过多，请一分钟后重试');
+  try {
+    let session;
+    if (registering) {
+      if (body?.password !== body?.confirmPassword) return reply(400, '两次输入的密码不一致');
+      // Never accept a password reset flag from the registration request.
+      session = await accounts.saveAccount(body?.username, body?.password);
+    } else {
+      session = await accounts.authenticate(body?.username, body?.password);
+      if (!session) return reply(401, '账号或密码错误');
+      attempts.delete(key);
+    }
+    sessions.delete(sessionId(req));
+    setSsoCookie(res, session);
+    return reply(registering ? 201 : 200);
+  } catch (error) {
+    if (error instanceof accounts.AccountValidationError) return reply(400, error.message);
+    if (registering && error.code === 'EEXIST') return reply(409, '账号已存在，请直接登录或更换账号');
+    return reply(503, '账号服务暂不可用，请联系管理员');
+  }
 };
 
 const handleSsoAccessToken = (req, res) => {
@@ -296,21 +354,20 @@ const handleSsoAccessToken = (req, res) => {
   }
 
   const accessToken = parsedUrl.searchParams.get('access_token');
-  if (!accessToken) {
-    return false;
-  }
+  if (accessToken === null) return false;
+  parsedUrl.searchParams.delete('access_token');
+  const redirectTo = '/' + parsedUrl.pathname.replace(/^\/+/, '') + parsedUrl.search;
 
   try {
     const session = verifyAccessToken(accessToken);
+    sessions.delete(sessionId(req));
     setSsoCookie(res, session);
-    parsedUrl.searchParams.delete('access_token');
-    const redirectTo = `${parsedUrl.pathname}${parsedUrl.search}${parsedUrl.hash}` || '/';
     if (!isAuditExcludedErpUser(session.erpUser)) {
       writeAuditEntry({
         time: new Date().toISOString(),
         method: req.method,
         path: parsedUrl.pathname,
-        url: req.url,
+        url: redirectTo,
         category: 'sso-login',
         ip: getClientIp(req),
         userAgent: req.headers['user-agent'] || '',
@@ -320,25 +377,28 @@ const handleSsoAccessToken = (req, res) => {
         erpUser: session.erpUser
       });
     }
-    res.writeHead(302, {
-      Location: redirectTo || '/',
-      'Cache-Control': 'no-store'
-    });
-    res.end();
   } catch (error) {
-    send(res, 401, JSON.stringify({ ok: false, error: error.message }), {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store'
-    });
+    if (req.method !== 'GET' || !req.headers.accept?.includes('text/html')) {
+      send(res, 401, JSON.stringify({ ok: false, error: error.message }), {
+        'Content-Type': 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store'
+      });
+      return true;
+    }
+    // A stale ERP link grants no session. Remove the token before showing login.
   }
+  res.writeHead(302, {
+    Location: redirectTo,
+    'Referrer-Policy': 'no-referrer',
+    'Cache-Control': 'no-store'
+  });
+  res.end();
   return true;
 };
 
 const handleSsoMe = (req, res) => {
   const session = getSsoSessionFromRequest(req);
-  // Sliding session: every successful page refresh renews the signed ERP
-  // cookie, so a normal long-running workstation session does not become
-  // anonymous after the old eight-hour limit.
+  // Refreshing the workspace renews either type of session.
   if (session) setSsoCookie(res, session);
   send(res, 200, JSON.stringify({
     ok: true,
@@ -415,6 +475,7 @@ const auditRequest = req => {
 
 const readJsonBody = (req, maxBytes = 1024 * 64) => new Promise((resolve, reject) => {
   let body = '';
+  req.setEncoding('utf8');
   req.on('data', chunk => {
     body += chunk;
     if (Buffer.byteLength(body) > maxBytes) {
@@ -2328,6 +2389,7 @@ const proxyRequest = (req, res, targetHost, targetPort, targetPath, proxyOptions
     }
   };
 
+  delete options.headers.cookie;
   const proxyReq = http.request(options, proxyRes => {
     proxyResRef = proxyRes;
     if (res.destroyed || res.writableEnded) {
@@ -2438,6 +2500,7 @@ const proxyWebSocket = (req, socket, head, targetHost, targetPort) => {
   const targetSocket = net.connect(targetPort, targetHost, () => {
     targetSocket.write(`${req.method} ${req.url} HTTP/${req.httpVersion}\r\n`);
     Object.entries(req.headers).forEach(([key, value]) => {
+      if (key.toLowerCase() === 'cookie') return;
       if (key.toLowerCase() === 'host') {
         targetSocket.write(`Host: ${targetHost}:${targetPort}\r\n`);
         return;
@@ -2561,12 +2624,6 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (pdfExportOptimizer.handle(req, res)) return;
-
-  if (pdfPageCacheService?.handle(req, res)) {
-    return;
-  }
-
   if (handleSsoAccessToken(req, res)) {
     return;
   }
@@ -2575,6 +2632,45 @@ const server = http.createServer((req, res) => {
     handleSsoMe(req, res);
     return;
   }
+
+  if (['/api/sso/login', '/api/sso/register', '/api/sso/logout'].includes(req.url)) {
+    void handlePasswordRequest(req, res);
+    return;
+  }
+
+  // Compose probes the optimizer even before any user has signed in.
+  if (req.method === 'GET' && req.url === '/api/pdf-export/optimize/status') {
+    pdfExportOptimizer.handle(req, res);
+    return;
+  }
+  if (req.url === '/health') {
+    proxyOcrHealth(req, res);
+    return;
+  }
+  // The deployment check verifies the public PDF.js worker MIME type.
+  if (req.method === 'GET' && /^\/pdf\.worker-\d+\.\d+\.\d+\.min\.mjs$/.test(req.url) &&
+      fs.existsSync(path.join(ROOT, req.url))) {
+    serveStatic(req, res);
+    return;
+  }
+  if (!getSsoSessionFromRequest(req)) {
+    const page = getRequestPath(req);
+    if (req.method === 'GET' && (page === '/' || page === '/index.html' || page === '/admin' ||
+        (req.headers.accept?.includes('text/html') && !page.startsWith('/api/')))) {
+      send(res, 200, loginPage, {
+        'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+        'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer'
+      });
+    } else {
+      send(res, 401, JSON.stringify({ error: '请先登录' }), {
+        'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+      });
+    }
+    return;
+  }
+
+  if (pdfExportOptimizer.handle(req, res)) return;
+  if (pdfPageCacheService?.handle(req, res)) return;
 
   if (req.url === '/api/update-notices/stream') { serveUpdateStream(req, res); return; }
   if (req.url === '/api/admin/update-notice') { handleUpdateNotice(req, res); return; }
@@ -2642,11 +2738,6 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (req.url === '/health') {
-    proxyOcrHealth(req, res);
-    return;
-  }
-
   if (req.url.startsWith('/support-proxy/')) {
     proxySupportRequest(req, res);
     return;
@@ -2671,6 +2762,10 @@ server.listen(PORT, HOST, () => {
 });
 
 server.on('upgrade', (req, socket, head) => {
+  if (!getSsoSessionFromRequest(req)) {
+    socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
+    return;
+  }
   if (req.url.startsWith('/api/recognize/websocket/')) {
     proxyWebSocket(req, socket, head, OCR_TARGET_HOST, OCR_TARGET_PORT);
     return;
